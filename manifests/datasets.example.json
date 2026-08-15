@@ -1,0 +1,28 @@
+{
+  "schema_version": 1,
+  "datasets": {
+    "baby": {
+      "directory": "baby",
+      "files": {
+        "baby.inter": "<SHA256>",
+        "image_feat.npy": "<SHA256>",
+        "text_feat.npy": "<SHA256>",
+        "magnet_aug_k20_r200.pt": "<SHA256>"
+      }
+    },
+    "microlens": {
+      "directory": "microlens",
+      "expected_statistics": {
+        "users": 100000,
+        "items": 19738,
+        "interactions": 719405
+      },
+      "files": {
+        "microlens.inter": "<SHA256>",
+        "image_feat.npy": "<SHA256>",
+        "text_feat.npy": "<SHA256>",
+        "magnet_aug_k20_r200.pt": "<SHA256>"
+      }
+    }
+  }
+}

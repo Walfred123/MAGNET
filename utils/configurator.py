@@ -31,15 +31,10 @@ class Config(object):
     - parameter dictionaries: It should be a dict, where the key is parameter name and the value is parameter value,
       e.g. config_dict = {'learning_rate': 0.001}
 
-    Configuration module allows the above three kind of external input format to be used together,
-    the priority order is as following:
-
-    command line > parameter dictionaries > config file
-
-    e.g. If we set learning_rate=0.01 in config file, learning_rate=0.02 in command line,
-    learning_rate=0.03 in parameter dictionaries.
-
-    Finally the learning_rate is equal to 0.02.
+    The public entry point merges JSON/YAML files and CLI overrides into
+    ``config_dict`` before constructing this object. Precedence is therefore:
+    CLI overrides > later override files > earlier override files >
+    model YAML > dataset YAML > overall YAML.
     """
 
     def __init__(self, model=None, dataset=None, config_dict=None):
@@ -68,8 +63,8 @@ class Config(object):
         file_config_dict = dict()
         file_list = []
         # get dataset and model files
-        cur_dir = os.getcwd()
-        cur_dir = os.path.join(cur_dir, 'configs')
+        project_dir = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+        cur_dir = os.path.join(project_dir, 'configs')
         file_list.append(os.path.join(cur_dir, "overall.yaml"))
         file_list.append(os.path.join(cur_dir, "dataset", "{}.yaml".format(config_dict['dataset'])))
         file_list.append(os.path.join(cur_dir, "model", "{}.yaml".format(config_dict['model'])))

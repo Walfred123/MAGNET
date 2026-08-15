@@ -39,8 +39,9 @@ def get_model(model_name):
     return model_class
 
 
-def get_trainer():
-    return getattr(importlib.import_module('common.trainer'), 'Trainer')
+def get_trainer(model_name=None):
+    trainer_name = 'MagnetTrainer' if str(model_name).upper() == 'MAGNET' else 'Trainer'
+    return getattr(importlib.import_module('common.trainer'), trainer_name)
 
 
 def init_seed(seed):

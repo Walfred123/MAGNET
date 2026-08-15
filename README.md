@@ -1,133 +1,372 @@
-﻿## MAGNET: Modality-Guided Mixture of Graph Experts with Progressive Routing
+# MAGNET
 
-This repository contains the MAGNET code path for multimodal recommendation.
+**Modality-Guided Mixture of Structured Experts with Entropy-Triggered Routing for Multimodal Recommendation**
 
-### Paper
-- Title: Modality-Guided Mixture of Graph Experts with Progressive Routing for Multimodal Recommendation
-- Authors: Ji Dai, Quan Fang, Jun Hu
-- Year: 2025
-- Manuscript file: provided separately in this project context
+MAGNET is a multimodal recommender that combines a behavior graph, visual and textual cues,
+and an interaction-conditioned sparse mixture of structured experts. The expert bank is organized
+as three anchor sources—behavior (B), appearance (A), and semantics (S)—times three expert
+types—dominant, balanced, and complementary. A progressive router first promotes population-level
+coverage and then allows interaction-level specialization.
 
-## Method Summary
+This repository provides the MAGNET implementation, configuration system, graph construction,
+training and evaluation pipeline, reproduction utilities, and paper-to-code documentation.
+Raw datasets remain at their official distribution sites. Checkpoints and historical training logs
+are not required by the implementation and are not included.
 
-MAGNET addresses multimodal fusion in recommendation with three coupled components:
+## Release status
 
-1. Dual-view structural backbone
-- Base user-item graph: `G_UI`
-- Augmented view: `G_UIG` (adds content-induced candidate edges)
-- Shallow LightGCN propagation on each view, then fused behavior embeddings.
+- Core MAGNET model, SOIL baseline, trainer, fixed-split loader, full-sort evaluator: included.
+- Train-only MAGNET and SOIL graph builders: included.
+- Repeated-run launcher and checkpoint evaluator: included.
+- Paper-facing DV/SV configurations and four ablation overrides: included.
+- Dataset adapters: Baby, Sports, Clothing, Electronics (`elec`), and MicroLens-100K
+  (`microlens`).
+- Historical logs, run registries, raw datasets, and checkpoints: not redistributed.
+- MicroLens-100K normalization, statistics check, graph construction, and repeated-run commands:
+  included.
 
-2. Triplet-template Mixture-of-Experts (MoE)
-- Three evidence sources: Behavior (B), Appearance (A), Semantics (S)
-- Expert pool is structured as `3 anchors x 3 types = 9 experts`
-- Expert types: Dominant / Balanced / Complementary
-- Interaction-wise sparse routing with Top-K activation.
+## Method at a glance
 
-3. Entropy-triggered progressive routing
-- Stage 1 (coverage): encourage broad expert utilization
-- Stage 2 (confidence): sharpen per-instance routing
-- Stage switch is triggered by routing entropy statistics.
+For each user–item pair, MAGNET constructs six evidence vectors:
 
-## Training Objective
+```text
+[behavior_user, behavior_item,
+ appearance_user, appearance_item,
+ semantics_user, semantics_item]
+```
 
-MAGNET optimizes pairwise ranking with routing regularization:
+The behavior representation is obtained from shallow LightGCN-style propagation. In dual-view
+mode, the observed interaction graph and a train-only, content-induced graph are encoded
+separately and fused. User-side content cues are induced only from the user's training history.
 
-`L = L_BPR + lambda_ctr * L_ctr + lambda_cov * L_cov + lambda_conf * L_conf + lambda * ||Theta||^2`
+Each structured expert has a source-composition template over `[B, A, S]`. The default bank has
+nine experts:
 
-- `L_BPR`: pairwise ranking loss
-- `L_ctr`: optional dual-view contrastive alignment (InfoNCE)
-- `L_cov`: batch-level coverage regularizer (stage 1)
-- `L_conf`: instance-level confidence regularizer (stage 2)
+```text
+B_Dom  B_Bal  B_Com
+A_Dom  A_Bal  A_Com
+S_Dom  S_Bal  S_Com
+```
 
-## Experimental Protocol (Paper)
+The router produces a dense distribution over all experts, selects Top-K experts per interaction,
+and directly aggregates their scalar scores in the paper-facing profile. Training combines BPR ranking with routing,
+optional template anchoring, cue alignment, and retained SOIL-style contrastive terms. Routing
+diagnostics—including normalized coverage entropy, per-instance entropy, mutual-information
+proxy, expert usage, and routed mass—are exported after every epoch.
 
-- Datasets: Baby, Sports, Clothing, Electronics
-- Preprocessing: keep users with at least 4 interactions; convert to implicit feedback
-- Split: 8:1:1 (train/valid/test)
-- Fixed seeds: `{9, 672, 5368, 12784, 2023}`
-- Metrics: Recall@{10,20}, NDCG@{10,20}
-- Negative sampling: 1:1 (one negative per positive)
+See [`docs/PAPER_CODE_MAP.md`](docs/PAPER_CODE_MAP.md) for the formula-to-code map and
+[`docs/CONFIGURATION.md`](docs/CONFIGURATION.md) for every public parameter.
 
-Paper default configuration highlights:
-- Default view: Dual-view (DV), with SV as ablation
-- Embedding size: 64
-- GNN layers per view: 2
-- Experts: 9
-- Top-K routing: 2
-- Triplet template parameters: dominant=0.6, balanced=0.2, complementary=0.6
-- Entropy threshold `H*`: typically 0.87-0.90 (normalized entropy in paper definition)
-- Trigger window `W`: typically 3-6
+## Paper protocol
 
-## Repository Layout
+The paper profiles encode the complete primary setting: latent dimension 64, two propagation
+layers, nine experts with Top-4 routing, graph parameters `k=20` and `r=200`, dropout 0.2,
+Adam with learning rate `1e-3` and weight decay `2e-5`, batch size 1024, uniform 1:1 negative
+sampling, at most 200 epochs, and validation-NDCG@20 early stopping with patience 5. Evaluation
+is full-sort Recall/NDCG at 10 and 20.
 
-- `models/magnet.py`: MAGNET model
-- `models/magnet_components.py`: router, expert bank, sparse aggregator, routing stats
-- `configs/model/MAGNET.yaml`: model/routing hyperparameters
-- `configs/dataset/*.yaml`: dataset-specific paths and fields
-- `common/trainer.py`: training loop and routing stats logging
-- `main.py`: entry point
+The canonical expert bank uses `alpha=0.6`, `beta=0.2`, `delta=0.5`, and `epsilon=0.1`.
+The routing schedule uses normalized coverage threshold 0.90, a four-epoch trigger window,
+10 warm-up/minimum Stage-1 epochs, `lambda_r=0.30`, and
+`lambda_exp:lambda_cov:lambda_MI:lambda_guard = 1:6:6:2`. The cue-alignment coefficient and
+temperature are 0.01 and 0.5. Main results use the fixed split and matched seeds
+`9, 672, 5368, 12784, 2025`.
 
-## Dataset Availability In This Repo
+## Repository layout
 
-Paper reports four datasets. Current config files include:
-- `baby`
-- `sports`
-- `clothing`
+```text
+MAGNET-release/
+├── main.py                         # training entry point
+├── models/
+│   ├── magnet.py                   # expert bank, router, views, losses, diagnostics
+│   └── soil.py                     # retained upstream-compatible baseline
+├── common/
+│   └── trainer.py                  # optimization, early stopping, checkpoints, artifacts
+├── utils/                          # config, dataset, loaders, metrics, evaluator
+├── configs/
+│   ├── overall.yaml                # public machine-independent defaults
+│   ├── model/                      # model defaults
+│   ├── dataset/                    # dataset schemas
+│   ├── paper/                      # manuscript-facing DV/SV profiles
+│   └── ablations/                  # composable one-factor overrides
+├── scripts/
+│   ├── build_magnet_aug_graph.py   # train-only content-induced view
+│   ├── build_soil_*_chunked.py     # SOIL-compatible graph builders
+│   ├── run_repeated.py             # dataset × seed launcher
+│   ├── aggregate_results.py        # mean/std aggregation for new public runs
+│   ├── export_table.py             # Markdown/LaTeX table generation
+│   ├── audit_parameters.py         # instantiated Table 11 parameter audit
+│   ├── prepare_microlens.py        # public MicroLens format/statistics check
+│   └── inspect_dataset.py          # read-only data contract check
+├── tools/evaluate_best_once.py     # one-time checkpoint evaluation
+├── manifests/                      # reproduction and dataset checksum contracts
+├── tests/                           # release and configuration tests
+└── docs/                            # data, configs, reproduction, provenance
+```
 
-`electronics` is reported in the paper but not configured in this repository by default.
-To add it, create `configs/dataset/electronics.yaml` and provide data under `data/electronics/`
-with the same schema as existing datasets.
+## Installation
 
-## Requirements
-
-- Python 3.7.11
-- PyTorch 1.11.0
-- numpy 1.21.5
-
-Create environment:
+### Conda with CUDA 11.8
 
 ```bash
 conda env create -f environment.yml
+conda activate magnet
 ```
 
-## Run
-
-Single dataset:
+### Existing Python environment
 
 ```bash
-python main.py -m MAGNET -d baby
+python -m venv .venv
+source .venv/bin/activate
+python -m pip install --upgrade pip
+python -m pip install -r requirements.txt
 ```
 
-Batch run:
+The release targets Python 3.10 and PyTorch 2.1–2.5, with NumPy below 2.0.
+
+## Data preparation
+
+The MMRec data page links the processed
+[Amazon Baby/Sports/Electronics package](https://drive.google.com/drive/folders/13cBy1EA_saTUuXxVllKgtfci2A09jyaG)
+with fixed interactions and image/text features. Clothing follows the same MMRec file contract.
+Place each dataset under `data/<dataset>/`. For Baby:
+
+```text
+data/baby/
+├── baby.inter
+├── image_feat.npy
+└── text_feat.npy
+```
+
+The tab-separated interaction file must contain:
+
+| Column | Meaning |
+|---|---|
+| `userID` | contiguous zero-based user id |
+| `itemID` | contiguous zero-based item id |
+| `timestamp` | interaction timestamp |
+| `x_label` | fixed split: `0=train`, `1=validation`, `2=test` |
+
+Validate a dataset without modifying it:
 
 ```bash
-bash train.sh
+python scripts/inspect_dataset.py \
+  --data-dir data/baby \
+  --inter-file baby.inter
 ```
 
-## Key Hyperparameters
+Detailed filenames and leakage checks are in [`docs/DATA.md`](docs/DATA.md).
 
-Current default values in `configs/model/MAGNET.yaml`:
+### MicroLens-100K
 
-- `embedding_size: 64`
-- `n_ui_layers: 2`
-- `num_experts: 9`
-- `topk_experts: 2`
-- `lambda_route: 0.05`
-- `route_stage_init: coverage`
-- `entropy_threshold: 1.8`
-- `neff_threshold: 5.5`
-- `patience_steps: 10`
+Download MicroLens-100K from the
+[official MicroLens release](https://github.com/westlake-repl/MicroLens) or the
+[MMRec-compatible distribution](https://github.com/enoche/MMRec/tree/master/data). The release
+contains the public interaction file and extracted cover-image/title features used by the paper.
+Normalize the downloaded filenames and verify the paper statistics in one command:
 
-## Logging
+```bash
+python scripts/prepare_microlens.py \
+  --source-inter downloads/microlens.inter \
+  --image-features downloads/image_feat.npy \
+  --text-features downloads/text_feat.npy \
+  --output-dir data/microlens
+```
 
-`common/trainer.py` reports routing diagnostics each epoch:
+The check expects 100,000 users, 19,738 items, and 719,405 interactions, with the shared fixed
+`x_label` split. It does not create a new random split or alter the released feature values.
 
-- `rank_loss`, `route_loss`
-- `stage`, entropy `H`, effective experts `N_eff`
-- expert usage distribution (`get_route_stats`)
+## Build the augmented view
 
-## Notes
+The manuscript-facing graph uses `k=20` item neighbors and up to `r=200` induced candidates per
+user. Only `x_label=0` interactions are used as history:
 
-- The repository is cleaned to MAGNET-only paths and configs.
-- For strict one-to-one paper reproduction (all datasets, all ablations), align dataset splits and
-  hyperparameters to the manuscript settings and add missing dataset/config entries as needed.
+```bash
+python scripts/build_magnet_aug_graph.py \
+  --data-dir data/baby \
+  --inter-file baby.inter \
+  --k 20 \
+  --r 200 \
+  --output data/baby/magnet_aug_k20_r200.pt
+```
+
+The output contains the sparse graph and a metadata record certifying the train-only split.
+
+## Inspect the resolved configuration
+
+Configuration layers are merged as follows:
+
+```text
+CLI > later --config files > earlier --config files
+    > model YAML > dataset YAML > overall YAML
+```
+
+Print the complete configuration without loading data:
+
+```bash
+python main.py \
+  --model MAGNET \
+  --dataset baby \
+  --config configs/paper/magnet_dv.json \
+  --data-root data \
+  --run-dir runs/demo/baby \
+  --print-config
+```
+
+Multiple overrides can be composed:
+
+```bash
+python main.py -m MAGNET -d baby \
+  --config configs/paper/magnet_dv.json \
+  --config configs/ablations/behavior_only_router.json \
+  --seed 2025 \
+  --run-dir runs/ablations/behavior_only_router
+```
+
+## Train one run
+
+```bash
+python main.py \
+  --model MAGNET \
+  --dataset baby \
+  --config configs/paper/magnet_dv.json \
+  --data-root data \
+  --run-dir runs/paper/baby/seed_2025 \
+  --seed 2025 \
+  --gpu-id 0 \
+  --evaluate-test
+```
+
+The run directory contains:
+
+```text
+resolved_config.json    complete merged configuration
+best.pt                 validation-selected checkpoint
+latest.pt               most recent checkpoint
+history.json            validation trajectory
+epoch_trace.json        routing and timing diagnostics by epoch
+learned_templates.json  template weights and drift diagnostics
+timing.json              training/evaluation time and peak GPU memory
+summary.json             validation and optional test result
+```
+
+## Run the repeated protocol
+
+First generate and inspect the run plan:
+
+```bash
+python scripts/run_repeated.py \
+  --config configs/paper/magnet_dv.json \
+  --datasets baby sports clothing elec microlens \
+  --seeds 9,672,5368,12784,2025 \
+  --gpu-ids 0 \
+  --run-root runs/paper/magnet_dv
+```
+
+Add `--execute --evaluate-test` only after checking the generated `run_plan.json`:
+
+```bash
+python scripts/run_repeated.py \
+  --config configs/paper/magnet_dv.json \
+  --datasets baby sports clothing elec microlens \
+  --seeds 9,672,5368,12784,2025 \
+  --gpu-ids 0 \
+  --run-root runs/paper/magnet_dv \
+  --execute --evaluate-test
+```
+
+Aggregate tested runs:
+
+```bash
+python scripts/aggregate_results.py \
+  --run-root runs/paper/magnet_dv \
+  --output runs/paper/magnet_dv/aggregate.json
+```
+
+The aggregator reports arithmetic means and sample standard deviations (`n-1`). Missing tests
+remain missing; they are never filled from validation metrics.
+
+Render the aggregate as Markdown and LaTeX:
+
+```bash
+python scripts/export_table.py \
+  --aggregate runs/paper/magnet_dv/aggregate.json \
+  --output-prefix runs/paper/magnet_dv/table
+```
+
+## Evaluate a retained checkpoint once
+
+```bash
+python tools/evaluate_best_once.py \
+  --dataset baby \
+  --config runs/paper/baby/seed_2025/resolved_config.json \
+  --run-dir runs/paper/baby/seed_2025
+```
+
+The tool writes `test_once.json`, including metric values, elapsed test time, and SHA-256 hashes
+for the checkpoint and configuration. If `test_once.json` already exists, it is printed rather than
+overwritten.
+
+## Configuration profiles
+
+- `configs/paper/magnet_dv.json`: manuscript-facing dual-view profile.
+- `configs/paper/magnet_sv.json`: single-view control with the same expert/router settings.
+- `configs/ablations/behavior_only_router.json`: zero-masks modality cues while retaining the
+  same `6d -> E` gate and trainable capacity.
+- `configs/ablations/homogeneous_experts.json`: capacity-matched unstructured experts.
+- `configs/ablations/learnable_templates.json`: learnable triplets initialized from templates.
+- `configs/ablations/uniform_templates.json`: uniform source mixtures.
+
+The embedded `default` template bank and the paper template JSON encode the same canonical
+`alpha=0.6`, `beta=0.2`, `delta=0.5`, `epsilon=0.1` bank.
+
+## Audit trainable parameters
+
+Table-facing parameter counts are generated from instantiated models and include only tensors with
+`requires_grad=True`. Frozen feature tensors and sparse graph buffers are excluded. Audit SOIL,
+MAGNET-SV, and MAGNET-DV together with:
+
+```bash
+python scripts/audit_parameters.py \
+  --data-root data \
+  --datasets baby elec \
+  --methods soil magnet_sv magnet_dv \
+  --gpu-id 0 \
+  --output runs/parameter_audit/table11_parameters.json
+```
+
+The command fails if the SV and DV trainable parameter signatures differ. The exact definition,
+module-level formulas, and paper reference counts are documented in
+[`docs/PARAMETER_ACCOUNTING.md`](docs/PARAMETER_ACCOUNTING.md).
+
+## Reproducibility and public-release boundary
+
+This repository distinguishes two release layers:
+
+1. **Executable defaults:** stable defaults in `configs/model/` and `configs/overall.yaml`.
+2. **Paper-facing profiles:** manuscript settings encoded under `configs/paper/`.
+
+Results produced by public runs remain local under `runs/` and can be aggregated with the included
+scripts. Historical internal logs and run registries are not part of the public release.
+
+## Verification
+
+Run the release contract tests without downloading data:
+
+```bash
+PYTHONPYCACHEPREFIX=/tmp/magnet-pycache python -m compileall -q .
+PYTHONPYCACHEPREFIX=/tmp/magnet-pycache python -m unittest discover -s tests -v
+python scripts/validate_release.py
+```
+
+GPU/data-dependent numerical reproduction is a separate acceptance step described in
+[`docs/REPRODUCTION.md`](docs/REPRODUCTION.md).
+
+## Acknowledgements and license
+
+The execution stack follows SOIL and the MMRec/MGCN research-code ecosystem. MAGNET adds the
+structured expert bank, interaction-conditioned router, progressive routing objectives, dual-view
+handling, diagnostics, and release tooling. Exact attribution is documented in
+[`docs/THIRD_PARTY.md`](docs/THIRD_PARTY.md).
+
+This repository is distributed under the GNU General Public License v3.0. See [`LICENSE`](LICENSE).

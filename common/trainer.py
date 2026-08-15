@@ -6,6 +6,7 @@ r"""
 
 import os
 import itertools
+import json
 import torch
 import torch.optim as optim
 from torch.nn.utils.clip_grad import clip_grad_norm_
@@ -54,7 +55,7 @@ class Trainer(AbstractTrainer):
 
     Initializing the Trainer needs two parameters: `config` and `model`. `config` records the parameters information
     for controlling training and evaluation, such as `learning_rate`, `epochs`, `eval_step` and so on.
-    More information can be found in [placeholder]. `model` is the instantiated object of a Model Class.
+    `model` is the instantiated object of a recommender model class.
 
     """
 
@@ -90,6 +91,12 @@ class Trainer(AbstractTrainer):
         self.best_test_upon_valid = tmp_dd
         self.train_loss_dict = dict()
         self.optimizer = self._build_optimizer()
+        self.stage2_global_lr_scale = float(
+            config['stage2_global_lr_scale']
+            if config['stage2_global_lr_scale'] is not None else 1.0)
+        if not 0.0 < self.stage2_global_lr_scale <= 1.0:
+            raise ValueError('stage2_global_lr_scale must be in (0, 1]')
+        self._stage2_lr_scaled = False
 
         #fac = lambda epoch: 0.96 ** (epoch / 50)
         lr_scheduler = config['learning_rate_scheduler']        # check zero?
@@ -223,28 +230,25 @@ class Trainer(AbstractTrainer):
             train_loss_output = \
                 self._generate_train_loss_output(epoch_idx, training_start_time, training_end_time, train_loss)
             post_info = self.model.post_epoch_processing()
+            if (not self._stage2_lr_scaled and
+                    self.stage2_global_lr_scale < 1.0 and
+                    hasattr(self.model, 'routing_stage') and
+                    int(self.model.routing_stage.item()) == 2):
+                for group in self.optimizer.param_groups:
+                    group['lr'] *= self.stage2_global_lr_scale
+                self.lr_scheduler.base_lrs = [
+                    lr * self.stage2_global_lr_scale
+                    for lr in self.lr_scheduler.base_lrs
+                ]
+                self._stage2_lr_scaled = True
+                self.logger.info(
+                    'MAGNET_STAGE2_LR_SCALE %.6f current_lr %.8g',
+                    self.stage2_global_lr_scale,
+                    self.optimizer.param_groups[0]['lr'])
             if verbose:
                 self.logger.info(train_loss_output)
                 if post_info is not None:
                     self.logger.info(post_info)
-                if hasattr(self.model, "get_route_stats"):
-                    route_stats = self.model.get_route_stats()
-                    if route_stats:
-                        usage = route_stats.get("usage")
-                        usage_str = None
-                        if usage is not None:
-                            usage_str = "[" + ", ".join([f"{x:.3f}" for x in usage]) + "]"
-                        self.logger.info(
-                            "route stats: stage={stage}, H={entropy:.4f}, N_eff={neff:.4f}, "
-                            "rank_loss={rank_loss:.4f}, route_loss={route_loss:.4f}, usage={usage}".format(
-                                stage=route_stats.get("stage"),
-                                entropy=route_stats.get("entropy", 0.0),
-                                neff=route_stats.get("neff", 0.0),
-                                rank_loss=route_stats.get("rank_loss", 0.0),
-                                route_loss=route_stats.get("route_loss", 0.0),
-                                usage=usage_str,
-                            )
-                        )
 
             # eval: To ensure the test result is the best model under validation data, set self.eval_step == 1
             if (epoch_idx + 1) % self.eval_step == 0:
@@ -321,3 +325,165 @@ class Trainer(AbstractTrainer):
             plt.show()
         if save_path:
             plt.savefig(save_path)
+
+
+class MagnetTrainer(Trainer):
+    """Validation-selected trainer with paper-grade timing and checkpoints."""
+
+    def __init__(self, config, model):
+        super().__init__(config, model)
+        self.run_dir = os.path.abspath(str(config['run_dir']))
+        self.evaluate_test_once = str(config['evaluate_test']).lower() in {
+            '1', 'true', 'yes', 'y'
+        }
+        os.makedirs(self.run_dir, exist_ok=True)
+        self.best_path = os.path.join(self.run_dir, 'best.pt')
+        self.latest_path = os.path.join(self.run_dir, 'latest.pt')
+        self.history = []
+        self.epoch_trace = []
+        self.timing = {
+            'train_seconds': 0.0, 'validation_seconds': 0.0,
+            'test_seconds': 0.0, 'checkpoint_seconds': 0.0,
+            'epoch_train_seconds': [], 'validation_events': [],
+        }
+        self._json_dump(os.path.join(self.run_dir, 'resolved_config.json'),
+                        dict(config.final_config_dict))
+
+    @staticmethod
+    def _json_dump(path, payload):
+        temp_path = path + '.tmp'
+        with open(temp_path, 'w') as handle:
+            json.dump(payload, handle, indent=2, sort_keys=True, default=str)
+        os.replace(temp_path, path)
+
+    def _checkpoint_payload(self, epoch):
+        return {
+            'epoch': epoch, 'model': self.model.state_dict(),
+            'optimizer': self.optimizer.state_dict(),
+            'scheduler': self.lr_scheduler.state_dict(),
+            'best_valid_score': self.best_valid_score,
+            'best_valid_result': self.best_valid_result,
+            'config_id': self.config['config_id'],
+        }
+
+    def _save_checkpoint(self, path, epoch):
+        start = time()
+        temp_path = path + '.tmp'
+        torch.save(self._checkpoint_payload(epoch), temp_path)
+        os.replace(temp_path, path)
+        self.timing['checkpoint_seconds'] += time() - start
+
+    def fit(self, train_data, valid_data=None, test_data=None, saved=True, verbose=True):
+        wall_start = time()
+        if torch.cuda.is_available():
+            torch.cuda.reset_peak_memory_stats(self.device)
+        best_epoch = -1
+
+        for epoch_idx in range(self.start_epoch, self.epochs):
+            train_start = time()
+            self.model.pre_epoch_processing()
+            train_loss, _ = self._train_epoch(train_data, epoch_idx)
+            if torch.is_tensor(train_loss):
+                raise RuntimeError('NaN training loss at epoch {}'.format(epoch_idx))
+            self.lr_scheduler.step()
+            train_seconds = time() - train_start
+            self.timing['train_seconds'] += train_seconds
+            self.timing['epoch_train_seconds'].append(train_seconds)
+            self.model.post_epoch_processing()
+            if (not self._stage2_lr_scaled and
+                    self.stage2_global_lr_scale < 1.0 and
+                    hasattr(self.model, 'routing_stage') and
+                    int(self.model.routing_stage.item()) == 2):
+                lr_before = self.optimizer.param_groups[0]['lr']
+                for group in self.optimizer.param_groups:
+                    group['lr'] *= self.stage2_global_lr_scale
+                self.lr_scheduler.base_lrs = [
+                    lr * self.stage2_global_lr_scale
+                    for lr in self.lr_scheduler.base_lrs
+                ]
+                self._stage2_lr_scaled = True
+                self.logger.info(
+                    'MAGNET_STAGE2_LR_SCALE %.6f lr_before %.8g lr_after %.8g',
+                    self.stage2_global_lr_scale,
+                    lr_before,
+                    self.optimizer.param_groups[0]['lr'])
+            epoch_diag = self.model.epoch_diagnostics()
+            self.epoch_trace.append({
+                'epoch': epoch_idx,
+                'train_loss': train_loss,
+                'train_seconds': train_seconds,
+                'diagnostics': epoch_diag,
+            })
+            self._json_dump(os.path.join(self.run_dir, 'epoch_trace.json'), self.epoch_trace)
+            if verbose:
+                self.logger.info(self._generate_train_loss_output(epoch_idx, train_start, time(), train_loss))
+                self.logger.info('MAGNET_DIAGNOSTICS ' + json.dumps(epoch_diag, sort_keys=True))
+
+            if (epoch_idx + 1) % self.eval_step != 0:
+                continue
+            valid_start = time()
+            valid_score, valid_result = self._valid_epoch(valid_data)
+            valid_seconds = time() - valid_start
+            self.timing['validation_seconds'] += valid_seconds
+            self.timing['validation_events'].append({
+                'epoch': epoch_idx, 'seconds': valid_seconds,
+                'score': valid_score, 'result': valid_result,
+            })
+            self.best_valid_score, self.cur_step, stop_flag, update_flag = early_stopping(
+                valid_score, self.best_valid_score, self.cur_step,
+                max_step=self.stopping_step, bigger=self.valid_metric_bigger)
+            self.history.append({
+                'epoch': epoch_idx, 'train_loss': train_loss,
+                'train_seconds': train_seconds, 'valid_seconds': valid_seconds,
+                'valid': valid_result, 'diagnostics': epoch_diag,
+                'is_best': bool(update_flag),
+            })
+            if verbose:
+                self.logger.info('epoch %d evaluating [time: %.2fs, valid_score: %f]' %
+                                 (epoch_idx, valid_seconds, valid_score))
+                self.logger.info('valid result: \n' + dict2str(valid_result))
+            if update_flag:
+                best_epoch = epoch_idx
+                self.best_valid_result = valid_result
+                self._save_checkpoint(self.best_path, epoch_idx)
+                if verbose:
+                    self.logger.info('██ MAGNET--Best validation results updated and saved')
+            self._save_checkpoint(self.latest_path, epoch_idx)
+            self._json_dump(os.path.join(self.run_dir, 'history.json'), self.history)
+            if stop_flag:
+                if verbose:
+                    self.logger.info('+++++Finished training, best eval result in epoch %d' % best_epoch)
+                break
+
+        if best_epoch < 0 or not os.path.exists(self.best_path):
+            raise RuntimeError('training ended without a valid checkpoint')
+        checkpoint = torch.load(self.best_path, map_location=self.device, weights_only=False)
+        self.model.load_state_dict(checkpoint['model'])
+        if self.evaluate_test_once:
+            test_start = time()
+            test_result = self.evaluate(test_data, is_test=True)
+            self.timing['test_seconds'] = time() - test_start
+        else:
+            test_result = {}
+            self.timing['test_seconds'] = 0.0
+        self.best_test_upon_valid = test_result
+        self.timing['wall_seconds'] = time() - wall_start
+        self.timing['best_epoch'] = best_epoch
+        self.timing['epochs_completed'] = len(self.timing['epoch_train_seconds'])
+        self.timing['peak_gpu_memory_bytes'] = (
+            int(torch.cuda.max_memory_allocated(self.device)) if torch.cuda.is_available() else 0)
+        self.timing['mean_epoch_train_seconds'] = (
+            self.timing['train_seconds'] / max(self.timing['epochs_completed'], 1))
+        self.timing['mean_validation_seconds'] = (
+            self.timing['validation_seconds'] / max(len(self.timing['validation_events']), 1))
+        self._json_dump(os.path.join(self.run_dir, 'timing.json'), self.timing)
+        self._json_dump(os.path.join(self.run_dir, 'learned_templates.json'), self.model.template_diagnostics())
+        self._json_dump(os.path.join(self.run_dir, 'summary.json'), {
+            'config_id': self.config['config_id'], 'best_epoch': best_epoch,
+            'best_valid': self.best_valid_result, 'test': test_result,
+            'timing': self.timing,
+            'final_epoch_diagnostics': self.model.epoch_diagnostics(),
+        })
+        if verbose and self.evaluate_test_once:
+            self.logger.info('best checkpoint test result: \n' + dict2str(test_result))
+        return self.best_valid_score, self.best_valid_result, self.best_test_upon_valid

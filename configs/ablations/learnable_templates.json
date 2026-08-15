@@ -1,0 +1,7 @@
+{
+  "config_id": "ablation_learnable_templates",
+  "template_mode": "learnable",
+  "template_adapt_strength": 1.0,
+  "lambda_template": 0.0
+}
+

@@ -21,8 +21,9 @@ def quick_start(model, dataset, config_dict, save_model=True):
     init_logger(config)
     logger = getLogger()
     # print config infor
-    logger.info('██Server: \t' + platform.node())
-    logger.info('██Dir: \t' + os.getcwd() + '\n')
+    if str(config['log_environment_metadata']).lower() in {'1', 'true', 'yes', 'y'}:
+        logger.info('██Server: \t' + platform.node())
+        logger.info('██Dir: \t' + os.getcwd() + '\n')
     logger.info(config)
 
     # load data
@@ -74,7 +75,7 @@ def quick_start(model, dataset, config_dict, save_model=True):
         logger.info(model)
 
         # trainer loading and initialization
-        trainer = get_trainer()(config, model)
+        trainer = get_trainer(config['model'])(config, model)
         # debug
         # model training
         best_valid_score, best_valid_result, best_test_upon_valid = trainer.fit(train_data, valid_data=valid_data, test_data=test_data, saved=save_model)
@@ -82,8 +83,11 @@ def quick_start(model, dataset, config_dict, save_model=True):
         hyper_ret.append((hyper_tuple, best_valid_result, best_test_upon_valid))
 
         # save best test
-        if best_test_upon_valid[val_metric] > best_test_value:
-            best_test_value = best_test_upon_valid[val_metric]
+        comparison_result = (best_test_upon_valid
+                             if val_metric in best_test_upon_valid
+                             else best_valid_result)
+        if comparison_result[val_metric] > best_test_value:
+            best_test_value = comparison_result[val_metric]
             best_test_idx = idx
         idx += 1
 
@@ -104,4 +108,3 @@ def quick_start(model, dataset, config_dict, save_model=True):
                                                                    hyper_ret[best_test_idx][0],
                                                                    dict2str(hyper_ret[best_test_idx][1]),
                                                                    dict2str(hyper_ret[best_test_idx][2])))
-

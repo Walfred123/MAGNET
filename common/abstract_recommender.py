@@ -62,8 +62,11 @@ class AbstractRecommender(nn.Module):
         """
         Model prints with number of trainable parameters
         """
-        model_parameters = self.parameters()
-        params = sum([np.prod(p.size()) for p in model_parameters])
+        model_parameters = (
+            parameter for parameter in self.parameters()
+            if parameter.requires_grad
+        )
+        params = sum(np.prod(parameter.size()) for parameter in model_parameters)
         return super().__str__() + '\nTrainable parameters: {}'.format(params)
 
 
@@ -88,7 +91,8 @@ class GeneralRecommender(AbstractRecommender):
         # load encoded features here
         self.v_feat, self.t_feat = None, None
         if not config['end2end'] and config['is_multimodal_model']:
-            dataset_path = os.path.abspath(config['data_path'] + config['dataset'])
+            dataset_path = os.path.abspath(os.path.join(
+                str(config['data_path']), str(config['dataset'])))
             # if file exist?
             v_feat_file_path = os.path.join(dataset_path, config['vision_feature_file'])
             t_feat_file_path = os.path.join(dataset_path, config['text_feature_file'])

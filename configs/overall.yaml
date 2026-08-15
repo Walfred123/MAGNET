@@ -1,52 +1,45 @@
-# general
+# Public, machine-independent defaults. Run-specific files override these values.
 gpu_id: 0
-use_gpu: True
-seed: [999]
+use_gpu: true
+seed: [2025]
 
-# multi-modal raw features
-data_path: './data/'
-inter_splitting_label: 'x_label'
-filter_out_cod_start_users: True
-is_multimodal_model: True
+data_path: data
+inter_splitting_label: x_label
+filter_out_cod_start_users: true
+is_multimodal_model: true
 
-checkpoint_dir: 'saved'
-save_recommended_topk: True
-recommend_topk: 'recommend_topk/'
+checkpoint_dir: saved
+save_recommended_topk: false
+recommend_topk: recommend_topk/
+req_training: true
+log_environment_metadata: false
 
 embedding_size: 64
-weight_decay: 0.0
-req_training: True
-#embedding_size: 3780
-
-# training settings
-epochs: 1000
-stopping_step: 10
-train_batch_size: 2048
+weight_decay: 2.0e-5
+epochs: 200
+stopping_step: 5
+train_batch_size: 1024
 learner: adam
 learning_rate: 0.001
 learning_rate_scheduler: [1.0, 50]
 eval_step: 1
 
 training_neg_sample_num: 1
-use_neg_sampling: True
-use_full_sampling: False
+use_neg_sampling: true
+use_full_sampling: false
 NEG_PREFIX: neg__
 
-USER_ID_FIELD: user_id:token
-ITEM_ID_FIELD: item_id:token
-TIME_FIELD: ~
-#TIME_FIELD: timestamp:float
+USER_ID_FIELD: userID
+ITEM_ID_FIELD: itemID
+TIME_FIELD: timestamp
 field_separator: "\t"
 
+metrics: [Recall, NDCG]
+topk: [10, 20]
+valid_metric: NDCG@20
+eval_batch_size: 128
 
-# evaluation settings
-metrics: ["Recall", "NDCG", "Precision", "MAP"]
-topk: [5, 10, 20, 50]
-valid_metric: Recall@20
-eval_batch_size: 16
-
-#
-use_raw_features: False
+use_raw_features: false
 max_txt_len: 32
 max_img_size: 256
 vocab_size: 30522
@@ -54,10 +47,8 @@ type_vocab_size: 2
 hidden_size: 4
 pad_token_id: 0
 max_position_embeddings: 512
-layer_norm_eps: 1e-12
+layer_norm_eps: 1.0e-12
 hidden_dropout_prob: 0.1
+end2end: false
 
-end2end: False
-
-# iteration parameters
-hyper_parameters: ["seed"]
+hyper_parameters: [seed]

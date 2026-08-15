@@ -1,0 +1,15 @@
+cff-version: 1.2.0
+message: "If you use this code, please cite the MAGNET paper."
+title: "MAGNET: Modality-Guided Mixture of Structured Experts with Entropy-Triggered Routing for Multimodal Recommendation"
+type: software
+authors:
+  - family-names: Dai
+    given-names: Ji
+  - family-names: Fang
+    given-names: Quan
+  - family-names: Cai
+    given-names: DeSheng
+repository-code: "https://github.com/Walfred123/MAGNET"
+license: GPL-3.0-only
+version: "0.1.0-rc3"
+date-released: 2026-08-13

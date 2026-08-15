@@ -1,0 +1,47 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# Environments and editors
+.venv/
+.env
+.idea/
+.vscode/
+.DS_Store
+._*
+
+# Data, models, and generated graphs
+data/*
+!data/README.md
+saved/
+runs/
+checkpoints/
+artifacts/
+*.pt
+*.pth
+*.ckpt
+
+# Runtime products
+log/
+logs/
+runs/
+results/
+outputs/
+wandb/
+recommend_topk/
+history.json
+summary.json
+test_once.json
+epoch_trace.json
+aggregate.json
+metrics.json
+predictions.json
+*.jsonl
+*.log
+*.out
+*.err
+*.tmp

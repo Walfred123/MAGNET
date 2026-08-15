@@ -1,23 +1,79 @@
+# Architecture
 embedding_size: 64
 n_ui_layers: 2
-n_layers: 1
-reg_weight: 1e-04
-
-# MoE settings
+view_mode: dv                    # sv | dv
+aug_graph_source: magnet         # magnet | soil
+aug_view_weight: 0.5
+magnet_graph_k: 20
+magnet_graph_r: 200
+magnet_aug_graph_file: null      # default: magnet_aug_k{K}_r{R}.pt
 num_experts: 9
-topk_experts: 2
-router_temperature: 1.0
-router_dropout: 0.1
-lambda_route: 0.05
+router_top_k: 4
 
-# progressive routing
-route_stage_init: "coverage"
-entropy_threshold: 1.8
-neff_threshold: 5.5
-patience_steps: 10
-
-# training
+# Optimization and evaluation
 learning_rate: 0.001
-learning_rate_scheduler: [0.96, 50]
+learning_rate_scheduler: [1.0, 50]
+weight_decay: 2.0e-5
+train_batch_size: 1024
+epochs: 200
+eval_step: 1
+stopping_step: 5
+valid_metric: NDCG@20
+metrics: [Recall, NDCG]
+topk: [10, 20]
+eval_batch_size: 128
+eval_item_chunk_size: 256
 
-hyper_parameters: []
+# Evidence encoders and expert heads
+dropout: 0.2
+input_feature_l2: true
+cue_normalization: l2_all        # none | input_l2 | l2_all | l2_content | layernorm_all
+cue_encoder: linear              # linear | soil_graph | linear_graph | soil_full
+cue_graph_layers: 1
+cue_user_pool: mean              # mean | symmetric | soil
+knn_k: 10
+expert_head: scalar_mlp
+metric_score_scale: 5.0
+anchor_content_scale: 1.0
+
+# Routing objective
+lambda_routing: 0.30
+lambda_coverage: 1.80
+lambda_confidence: null
+lambda_exploration: 0.30
+lambda_stage2_mi: 1.80
+lambda_stage2_coverage: 0.60
+stage2_objective: mi             # legacy | mi
+exploration_warmup_epochs: 10
+stage2_blend_epochs: 0
+stage2_global_lr_scale: 1.0
+stage2_router_lr_scale: 1.0
+stage2_sparse_mode: renorm       # renorm | mass_preserving
+entropy_threshold: 0.90
+trigger_window: 4
+trigger_unit: epoch              # step | epoch
+routing_trigger: entropy         # entropy | mi
+mi_threshold: 0.05
+mi_ema_beta: 0.50
+min_stage1_epochs: 10
+dense_stage1_forward: true
+dense_stage2_forward: false
+
+# Template and auxiliary objectives
+template_mode: fixed             # fixed | learnable | homogeneous
+template_bank: default           # default | uniform | path/to/template_bank.json
+template_init_temperature: 1.0
+template_freeze_epochs: 0
+template_lr_scale: 1.0
+template_adapt_strength: 1.0
+lambda_template: 0.0
+lambda_cue_alignment: 0.01
+lambda_soil_cl1: 0.0
+lambda_soil_cl2: 0.0
+cue_alignment_temperature: 0.5
+
+router_use_modality: true
+probe_grad_ratio: false
+config_id: magnet_default
+run_dir: runs/default
+evaluate_test: false

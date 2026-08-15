@@ -1,0 +1,11 @@
+numpy>=1.23,<2.0
+pandas>=1.5,<3
+scipy>=1.9,<2
+PyYAML>=6,<7
+lmdb>=1.4,<2
+Pillow>=9,<12
+matplotlib>=3.6,<4
+tqdm>=4.64,<5
+torch>=2.1,<2.6
+torchvision>=0.16,<0.21
+

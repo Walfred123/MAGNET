@@ -1,0 +1,12 @@
+# MicroLens-100K in the MMRec-compatible interaction/feature format.
+USER_ID_FIELD: userID
+ITEM_ID_FIELD: itemID
+TIME_FIELD: timestamp
+filter_out_cod_start_users: true
+inter_file_name: microlens.inter
+vision_feature_file: image_feat.npy
+text_feature_file: text_feat.npy
+user_graph_dict_file: user_graph_dict.npy
+field_separator: "\t"
+knn_i: 5
+knn_a: 5
