@@ -149,6 +149,24 @@ class ReleaseContractTest(unittest.TestCase):
         self.assertIn('return outputs, {"ui": z_ui, "uig": z_uig}', source)
         self.assertIn('view_representations["ui"]', source)
         self.assertIn('view_representations["uig"]', source)
+        module = ast.parse(source)
+        view_contrast_sums = [
+            node.value for node in ast.walk(module)
+            if isinstance(node, ast.Assign)
+            and any(isinstance(target, ast.Name)
+                    and target.id == "view_contrast"
+                    for target in node.targets)
+            and isinstance(node.value, ast.BinOp)
+            and isinstance(node.value.op, ast.Add)
+        ]
+        self.assertEqual(len(view_contrast_sums), 1)
+        symmetric_calls = [
+            node for node in ast.walk(view_contrast_sums[0])
+            if isinstance(node, ast.Call)
+            and isinstance(node.func, ast.Attribute)
+            and node.func.attr == "_symmetric_info_nce"
+        ]
+        self.assertEqual(len(symmetric_calls), 2)
         self.assertIn("h_a_u = torch.sparse.mm(self.user_pool, h_a_i)", source)
         calibration = source.index('if self.cue_normalization == "l2_all":')
         pooling = source.index("h_a_u = torch.sparse.mm(self.user_pool, h_a_i)")

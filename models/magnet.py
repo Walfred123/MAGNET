@@ -902,7 +902,10 @@ class MAGNET(GeneralRecommender):
             unique_items = torch.unique(pos_items) + self.n_users
             z_ui = view_representations["ui"]
             z_uig = view_representations["uig"]
-            view_contrast = 0.5 * (
+            # Equation (19) sums the user- and item-type symmetric losses.
+            # Each helper call already contributes the 1/2 average over its
+            # two directional InfoNCE terms, so no second 1/2 is applied here.
+            view_contrast = (
                 self._symmetric_info_nce(z_ui[unique_users], z_uig[unique_users]) +
                 self._symmetric_info_nce(z_ui[unique_items], z_uig[unique_items]))
         else:
