@@ -50,7 +50,8 @@ S_Dom  S_Bal  S_Com
 
 The router produces a dense distribution over all experts, selects Top-K experts per interaction,
 and directly aggregates their scalar scores in the paper-facing profile. Training combines BPR ranking with routing,
-optional template anchoring, cue alignment, and retained SOIL-style contrastive terms. Routing
+optional forward-KL template anchoring, structural-view contrast, and retained SOIL-style
+contrastive terms. Routing
 diagnostics—including normalized coverage entropy, per-instance entropy, mutual-information
 proxy, expert usage, and routed mass—are exported after every epoch.
 
@@ -66,10 +67,13 @@ sampling, at most 200 epochs, and validation-NDCG@20 early stopping with patienc
 is full-sort Recall/NDCG at 10 and 20.
 
 The canonical expert bank uses `alpha=0.6`, `beta=0.2`, `delta=0.5`, and `epsilon=0.1`.
-The routing schedule uses normalized coverage threshold 0.90, a four-epoch trigger window,
-10 warm-up/minimum Stage-1 epochs, `lambda_r=0.30`, and
-`lambda_exp:lambda_cov:lambda_MI:lambda_guard = 1:6:6:2`. The cue-alignment coefficient and
-temperature are 0.01 and 0.5. Main results use the fixed split and matched seeds
+The routing schedule evaluates normalized coverage at every optimization step and switches after
+four consecutive qualifying Stage-1 steps; the fourth step remains in Stage 1 and Stage 2 begins
+on the next step. The transient exploration window is
+`floor(0.05 * maximum_optimization_updates)` and does not impose a minimum Stage-1 duration.
+The shared strength is `lambda_r=0.30`, with
+`lambda_exp:lambda_cov:lambda_MI:lambda_guard = 1:6:6:2`. The structural-view contrast
+coefficient and temperature are 0.01 and 0.5. Main results use the fixed split and matched seeds
 `9, 672, 5368, 12784, 2025`.
 
 ## Repository layout
@@ -312,9 +316,11 @@ overwritten.
 - `configs/paper/magnet_dv.json`: manuscript-facing dual-view profile.
 - `configs/paper/magnet_sv.json`: single-view control with the same expert/router settings.
 - `configs/ablations/behavior_only_router.json`: zero-masks modality cues while retaining the
-  same `6d -> E` gate and trainable capacity.
-- `configs/ablations/homogeneous_experts.json`: capacity-matched unstructured experts.
-- `configs/ablations/learnable_templates.json`: learnable triplets initialized from templates.
+  same `6d -> E` gate architecture and parameter count.
+- `configs/ablations/homogeneous_experts.json`: uniform triplets with the same branch heads.
+- `configs/ablations/free_learnable_templates.json`: unconstrained learnable triplets.
+- `configs/ablations/anchored_learnable_templates.json`: learnable triplets with forward-KL
+  anchoring at coefficient 0.05.
 - `configs/ablations/uniform_templates.json`: uniform source mixtures.
 
 The embedded `default` template bank and the paper template JSON encode the same canonical

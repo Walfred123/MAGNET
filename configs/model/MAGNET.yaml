@@ -26,7 +26,7 @@ eval_item_chunk_size: 256
 
 # Evidence encoders and expert heads
 dropout: 0.2
-input_feature_l2: true
+input_feature_l2: false
 cue_normalization: l2_all        # none | input_l2 | l2_all | l2_content | layernorm_all
 cue_encoder: linear              # linear | soil_graph | linear_graph | soil_full
 cue_graph_layers: 1
@@ -44,19 +44,14 @@ lambda_exploration: 0.30
 lambda_stage2_mi: 1.80
 lambda_stage2_coverage: 0.60
 stage2_objective: mi             # legacy | mi
-exploration_warmup_epochs: 10
+exploration_fraction: 0.05
 stage2_blend_epochs: 0
 stage2_global_lr_scale: 1.0
 stage2_router_lr_scale: 1.0
 stage2_sparse_mode: renorm       # renorm | mass_preserving
 entropy_threshold: 0.90
 trigger_window: 4
-trigger_unit: epoch              # step | epoch
-routing_trigger: entropy         # entropy | mi
-mi_threshold: 0.05
-mi_ema_beta: 0.50
-min_stage1_epochs: 10
-dense_stage1_forward: true
+dense_stage1_forward: false
 dense_stage2_forward: false
 
 # Template and auxiliary objectives
@@ -66,11 +61,11 @@ template_init_temperature: 1.0
 template_freeze_epochs: 0
 template_lr_scale: 1.0
 template_adapt_strength: 1.0
-lambda_template: 0.0
-lambda_cue_alignment: 0.01
+lambda_anchor: 0.0
+lambda_view_contrast: 0.01
 lambda_soil_cl1: 0.0
 lambda_soil_cl2: 0.0
-cue_alignment_temperature: 0.5
+view_contrast_temperature: 0.5
 
 router_use_modality: true
 probe_grad_ratio: false

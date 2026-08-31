@@ -1,4 +1,4 @@
 {
-  "config_id": "ablation_behavior_only_router_capacity_controlled",
+  "config_id": "ablation_behavior_only_router_matched_gate",
   "router_use_modality": false
 }

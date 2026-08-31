@@ -23,8 +23,7 @@ parameter signatures (name, shape, and size) to be identical on each dataset.
 The default `scalar_mlp` expert registers only its active `2d -> d -> 1` head.
 Metric residual MLPs are registered only by expert heads that use them.
 The behavior-only routing control keeps the same `6d -> E` gate and zero-masks
-the four A/S input slots, so removing modality evidence does not reduce router
-capacity.
+the four A/S input slots, preserving the gate architecture and parameter count.
 
 ## Reproduce Table 11 counts
 

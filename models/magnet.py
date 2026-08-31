@@ -52,6 +52,13 @@ def _as_bool(value):
     return str(value).lower() in {"1", "true", "yes", "y"}
 
 
+def _source_calibrate(value):
+    """Equation (6): divide by L2 norm plus the fixed 1e-8 stabilizer."""
+    denominator = torch.linalg.vector_norm(
+        value, ord=2, dim=-1, keepdim=True) + 1.0e-8
+    return value / denominator
+
+
 class TripletExpert(nn.Module):
     def __init__(self, template_w, dim=64, mode="fixed", dropout=0.1,
                  head="scalar_mlp", metric_score_scale=5.0,
@@ -60,19 +67,20 @@ class TripletExpert(nn.Module):
         self.mode = mode
         self.head = head
         template = torch.tensor(template_w, dtype=torch.float32)
+        if mode == "homogeneous":
+            template = torch.full_like(template, 1.0 / 3.0)
         self.register_buffer("template", template)
         self.register_buffer(
             "template_adapt_strength",
             torch.tensor(float(template_adapt_strength)))
         if mode == "learnable":
             self.logit = nn.Parameter(torch.log(template.clamp_min(1e-8)))
-        elif mode == "fixed":
+        elif mode in {"fixed", "homogeneous"}:
             self.register_buffer("fixed_w", template.clone())
-        elif mode != "homogeneous":
+        else:
             raise ValueError("unknown expert mode: {}".format(mode))
 
-        in_dim = 6 * dim if mode == "homogeneous" else (
-            dim if head in {"hadamard_mlp", "behavior_plus_hadamard"} else 2 * dim)
+        in_dim = dim if head in {"hadamard_mlp", "behavior_plus_hadamard"} else 2 * dim
         self.mlp = nn.Sequential(
             nn.Linear(in_dim, dim),
             nn.ReLU(),
@@ -97,13 +105,13 @@ class TripletExpert(nn.Module):
         # temperatures would create a hidden routing preference.
         self.register_buffer("metric_score_scale", torch.tensor(float(metric_score_scale)))
         self.register_buffer("anchor_content_scale", torch.tensor(float(anchor_content_scale)))
-        if head == "dot_residual" and mode != "homogeneous":
+        if head == "dot_residual":
             nn.init.zeros_(self.mlp[-1].weight)
             nn.init.zeros_(self.mlp[-1].bias)
-        if head in {"behavior_plus_scalar", "behavior_plus_hadamard"} and mode != "homogeneous":
+        if head in {"behavior_plus_scalar", "behavior_plus_hadamard"}:
             nn.init.zeros_(self.mlp[-1].weight)
             nn.init.zeros_(self.mlp[-1].bias)
-        if head == "behavior_plus_dot" and mode != "homogeneous":
+        if head == "behavior_plus_dot":
             self.residual_logit = nn.Parameter(torch.tensor(-2.1972246))
 
     def get_weights(self):
@@ -111,13 +119,11 @@ class TripletExpert(nn.Module):
             learned = F.softmax(self.logit, dim=-1)
             rho = self.template_adapt_strength
             return (1.0 - rho) * self.template + rho * learned
-        if self.mode == "fixed":
+        if self.mode in {"fixed", "homogeneous"}:
             return self.fixed_w
-        return None
+        raise RuntimeError("expert mode has no mixture weights: {}".format(self.mode))
 
     def make_input(self, z_u, z_i, h_a_u, h_a_i, h_s_u, h_s_i):
-        if self.mode == "homogeneous":
-            return torch.cat([z_u, z_i, h_a_u, h_a_i, h_s_u, h_s_i], dim=-1)
         w = self.get_weights()
         x_u = w[0] * z_u + w[1] * h_a_u + w[2] * h_s_u
         x_i = w[0] * z_i + w[1] * h_a_i + w[2] * h_s_i
@@ -125,13 +131,13 @@ class TripletExpert(nn.Module):
 
     def forward(self, z_u, z_i, h_a_u, h_a_i, h_s_u, h_s_i):
         behavior_dot = (z_u * z_i).sum(dim=-1)
-        if self.head == "behavior_dot" and self.mode != "homogeneous":
+        if self.head == "behavior_dot":
             return behavior_dot
-        if self.head == "soil_fusion_dot" and self.mode != "homogeneous":
+        if self.head == "soil_fusion_dot":
             soil_u = z_u + h_a_u + h_s_u
             soil_i = z_i + h_a_i + h_s_i
             return (soil_u * soil_i).sum(dim=-1)
-        if self.mode == "homogeneous" or self.head == "scalar_mlp":
+        if self.head == "scalar_mlp":
             return self.mlp(self.make_input(z_u, z_i, h_a_u, h_a_i, h_s_u, h_s_i)).squeeze(-1)
         w = self.get_weights()
         x_u = w[0] * z_u + w[1] * h_a_u + w[2] * h_s_u
@@ -186,13 +192,12 @@ class TripletExpert(nn.Module):
             return self.metric_score_scale * F.cosine_similarity(x_u, x_i, dim=-1)
         raise ValueError("unknown expert head: {}".format(self.head))
 
-    def js_to_template(self):
+    def kl_to_template(self):
         if self.mode != "learnable":
             return self.template.new_zeros(())
         w = self.get_weights().clamp_min(1e-8)
         t = self.template.clamp_min(1e-8)
-        m = 0.5 * (w + t)
-        return 0.5 * (w * (w.log() - m.log())).sum() + 0.5 * (t * (t.log() - m.log())).sum()
+        return (w * (w.log() - t.log())).sum()
 
 
 class Router(nn.Module):
@@ -202,7 +207,7 @@ class Router(nn.Module):
         self.use_modality = use_modality
         # Keep the router architecture fixed for the behavior-only control.
         # That control masks the four modality slots instead of shrinking the
-        # gate, so its trainable capacity matches the default router exactly.
+        # gate, so its architecture and parameter count match the default.
         self.gate = nn.Linear(6 * dim, num_experts)
         # Near-uniform dense probabilities at initialization avoid a false MI
         # trigger, while tiny random weights still diversify the Top-K sets.
@@ -210,6 +215,13 @@ class Router(nn.Module):
         nn.init.zeros_(self.gate.bias)
 
     def forward(self, z_u, z_i, h_a_u, h_a_i, h_s_u, h_s_i):
+        # Equation (13) uses component-wise router normalization.  This is
+        # semantically distinct from Equation (6) source calibration, even
+        # though both are L2-based operations.
+        components = [z_u, z_i, h_a_u, h_a_i, h_s_u, h_s_i]
+        components = [F.normalize(value, dim=-1, eps=1.0e-8)
+                      for value in components]
+        z_u, z_i, h_a_u, h_a_i, h_s_u, h_s_i = components
         if not self.use_modality:
             h_a_u = torch.zeros_like(h_a_u)
             h_a_i = torch.zeros_like(h_a_i)
@@ -256,8 +268,17 @@ class MAGNET(GeneralRecommender):
         if self.lambda_stage2_mi < 0.0:
             raise ValueError("lambda_stage2_mi must be non-negative")
         self.lambda_exploration = float(config["lambda_exploration"] or 0.0)
-        self.exploration_warmup_epochs = int(
-            config["exploration_warmup_epochs"] or 0)
+        configured_exploration_fraction = config["exploration_fraction"]
+        self.exploration_fraction = float(
+            0.05 if configured_exploration_fraction is None
+            else configured_exploration_fraction)
+        if not 0.0 <= self.exploration_fraction <= 1.0:
+            raise ValueError("exploration_fraction must be in [0, 1]")
+        self.max_optimization_updates = int(config["epochs"]) * len(dataloader)
+        if self.max_optimization_updates <= 0:
+            raise ValueError("max_optimization_updates must be positive")
+        self.exploration_updates = int(math.floor(
+            self.exploration_fraction * self.max_optimization_updates))
         self.stage2_blend_epochs = int(config["stage2_blend_epochs"] or 0)
         self.stage2_router_lr_scale = float(
             config["stage2_router_lr_scale"]
@@ -275,18 +296,16 @@ class MAGNET(GeneralRecommender):
             if config["template_adapt_strength"] is not None else 1.0)
         if not 0.0 <= self.template_adapt_strength <= 1.0:
             raise ValueError("template_adapt_strength must be in [0, 1]")
-        self.lambda_template = float(config["lambda_template"])
-        self.lambda_cue_alignment = float(config["lambda_cue_alignment"] or 0.0)
+        self.lambda_anchor = float(config["lambda_anchor"] or 0.0)
+        self.lambda_view_contrast = float(config["lambda_view_contrast"] or 0.0)
         self.lambda_soil_cl1 = float(config["lambda_soil_cl1"] or 0.0)
         self.lambda_soil_cl2 = float(config["lambda_soil_cl2"] or 0.0)
-        self.cue_alignment_temperature = float(config["cue_alignment_temperature"] or 0.2)
+        self.view_contrast_temperature = float(
+            config["view_contrast_temperature"] or 0.5)
         self.entropy_threshold = float(config["entropy_threshold"])
         self.trigger_window = int(config["trigger_window"])
-        self.trigger_unit = str(config["trigger_unit"] or "step").lower()
-        self.routing_trigger = str(config["routing_trigger"] or "entropy").lower()
-        self.mi_threshold = float(config["mi_threshold"] or 0.0)
-        self.mi_ema_beta = float(config["mi_ema_beta"] or 0.5)
-        self.min_stage1_epochs = int(config["min_stage1_epochs"] or 0)
+        if self.trigger_window <= 0:
+            raise ValueError("trigger_window must be positive")
         self.dense_stage1_forward = _as_bool(config["dense_stage1_forward"])
         self.dense_stage2_forward = _as_bool(config["dense_stage2_forward"])
         self.eval_item_chunk_size = int(config["eval_item_chunk_size"])
@@ -320,6 +339,17 @@ class MAGNET(GeneralRecommender):
                 metadata = payload.get("metadata", {})
                 if metadata.get("split") != "x_label=0 only":
                     raise ValueError("augmented graph is not certified train-only")
+                expected_metadata = {
+                    "k": self.magnet_graph_k,
+                    "r": self.magnet_graph_r,
+                    "n_users": self.n_users,
+                    "n_items": self.n_items,
+                }
+                for key, expected in expected_metadata.items():
+                    if int(metadata.get(key, -1)) != int(expected):
+                        raise ValueError(
+                            "augmented graph metadata mismatch for {}: {} != {}".format(
+                                key, metadata.get(key), expected))
                 augmented = payload["graph"].coalesce()
             elif self.aug_graph_source == "soil":
                 graph_path = os.path.join(
@@ -364,7 +394,8 @@ class MAGNET(GeneralRecommender):
         nn.init.zeros_(self.behavior_projection.bias)
         self.image_projection = nn.Linear(self.v_feat.shape[1], self.embedding_dim)
         self.text_projection = nn.Linear(self.t_feat.shape[1], self.embedding_dim)
-        if _as_bool(config["input_feature_l2"]):
+        self.input_feature_l2 = _as_bool(config["input_feature_l2"])
+        if self.input_feature_l2:
             self.v_feat = F.normalize(self.v_feat, dim=-1)
             self.t_feat = F.normalize(self.t_feat, dim=-1)
         if self.cue_encoder in {"soil_graph", "linear_graph", "soil_full"}:
@@ -440,14 +471,14 @@ class MAGNET(GeneralRecommender):
             self.config_id, actual_router_dim, router_use_modality), flush=True)
 
         self.register_buffer("routing_stage", torch.tensor(1, dtype=torch.long))
-        self.register_buffer("stage2_start_epoch", torch.tensor(-1, dtype=torch.long))
+        self.register_buffer("global_step", torch.tensor(0, dtype=torch.long))
+        self.register_buffer("stage2_start_step", torch.tensor(-1, dtype=torch.long))
         self.register_buffer("routing_trigger_count", torch.tensor(0, dtype=torch.long))
         self.register_buffer("epochs_seen", torch.tensor(0, dtype=torch.long))
-        self.register_buffer("mi_ema", torch.tensor(-1.0))
-        self.register_buffer("mi_prev_ema", torch.tensor(-1.0))
         self.register_buffer("initial_h_norm", torch.tensor(-1.0))
         self.register_buffer("initial_instance_h_norm", torch.tensor(-1.0))
         self.register_buffer("initial_mi_norm", torch.tensor(-1.0))
+        self._pending_h_cov = None
         self._epoch_stats = self._new_epoch_stats()
 
     def _load_template_bank(self, config):
@@ -523,8 +554,8 @@ class MAGNET(GeneralRecommender):
             "steps": 0,
             "bpr": 0.0,
             "routing": 0.0,
-            "mean_js": 0.0,
-            "cue_alignment": 0.0,
+            "mean_anchor_kl": 0.0,
+            "view_contrast": 0.0,
             "ratio_loss": 0.0,
             "ratio_grad": 0.0,
             "ratio_grad_count": 0,
@@ -543,34 +574,31 @@ class MAGNET(GeneralRecommender):
 
     def post_epoch_processing(self):
         self.epochs_seen.add_(1)
-        if self.trigger_unit == "epoch" and int(self.routing_stage.item()) == 1:
-            stats = self._epoch_stats
-            if self.routing_trigger == "mi":
-                trigger_value = stats["mi_norm"] / max(stats["steps"], 1)
-                threshold = self.mi_threshold
-                previous_ema = float(self.mi_ema.item())
-                current_ema = (trigger_value if previous_ema < 0 else
-                               self.mi_ema_beta * previous_ema +
-                               (1.0 - self.mi_ema_beta) * trigger_value)
-                self.mi_prev_ema.fill_(previous_ema)
-                self.mi_ema.fill_(current_ema)
-                is_growing = previous_ema >= 0 and current_ema > previous_ema
-            else:
-                trigger_value = stats["h_norm"] / max(stats["steps"], 1)
-                threshold = self.entropy_threshold
-                is_growing = True
-            eligible = int(self.epochs_seen.item()) >= self.min_stage1_epochs
-            if eligible and trigger_value >= threshold and is_growing:
+        stats = self.epoch_diagnostics()
+        return "MAGNET_DIAGNOSTICS " + json.dumps(stats, sort_keys=True)
+
+    @torch.no_grad()
+    def post_optimization_step(self):
+        """Advance the PDF-defined step-level routing schedule.
+
+        The just-completed optimization step uses the stage that was active at
+        its start.  A fourth consecutive qualifying Stage-1 step records the
+        transition, and Stage 2 becomes active for the next step.
+        """
+        if self._pending_h_cov is None:
+            raise RuntimeError("missing routing statistic for optimization step")
+        self.global_step.add_(1)
+        if int(self.routing_stage.item()) == 1:
+            if float(self._pending_h_cov) >= self.entropy_threshold:
                 self.routing_trigger_count.add_(1)
             else:
                 self.routing_trigger_count.zero_()
             if int(self.routing_trigger_count.item()) >= self.trigger_window:
                 self.routing_stage.fill_(2)
-                self.stage2_start_epoch.copy_(self.epochs_seen)
-        stats = self.epoch_diagnostics()
-        return "MAGNET_DIAGNOSTICS " + json.dumps(stats, sort_keys=True)
+                self.stage2_start_step.fill_(int(self.global_step.item()) + 1)
+        self._pending_h_cov = None
 
-    def encode(self):
+    def encode(self, return_views=False):
         ego = torch.cat([self.user_embedding.weight, self.item_embedding.weight], dim=0)
         def propagate(adjacency):
             layers = [ego]
@@ -580,10 +608,13 @@ class MAGNET(GeneralRecommender):
                 layers.append(current)
             return torch.stack(layers, dim=1).mean(dim=1)
 
-        z = propagate(self.norm_adj)
+        z_ui = propagate(self.norm_adj)
+        z_uig = None
+        z = z_ui
         if self.view_mode == "dv":
-            z_aug = propagate(self.aug_norm_adj)
-            z = (1.0 - self.aug_view_weight) * z + self.aug_view_weight * z_aug
+            z_uig = propagate(self.aug_norm_adj)
+            z = ((1.0 - self.aug_view_weight) * z_ui +
+                 self.aug_view_weight * z_uig)
         z_u, z_i = torch.split(z, [self.n_users, self.n_items], dim=0)
         if self.cue_encoder != "soil_full":
             z_u, z_i = self.behavior_projection(z_u), self.behavior_projection(z_i)
@@ -607,17 +638,8 @@ class MAGNET(GeneralRecommender):
             for _ in range(self.cue_graph_layers):
                 h_a_i = torch.sparse.mm(self.image_cue_graph, h_a_i)
                 h_s_i = torch.sparse.mm(self.text_cue_graph, h_s_i)
-        if self.cue_normalization == "l2_all":
-            z_u, z_i = F.normalize(z_u, dim=-1), F.normalize(z_i, dim=-1)
-            h_a_i, h_s_i = F.normalize(h_a_i, dim=-1), F.normalize(h_s_i, dim=-1)
-        elif self.cue_normalization == "layernorm_all":
-            z_u, z_i = F.layer_norm(z_u, (self.embedding_dim,)), F.layer_norm(z_i, (self.embedding_dim,))
-            h_a_i = F.layer_norm(h_a_i, (self.embedding_dim,))
-            h_s_i = F.layer_norm(h_s_i, (self.embedding_dim,))
-        elif self.cue_normalization == "l2_content":
-            h_a_i, h_s_i = F.normalize(h_a_i, dim=-1), F.normalize(h_s_i, dim=-1)
-        elif self.cue_normalization not in {"none", "input_l2"}:
-            raise ValueError("unknown cue normalization: {}".format(self.cue_normalization))
+        # Equation (4): pool projected item cues over training histories before
+        # applying the Equation (6) source calibration.
         h_a_u = torch.sparse.mm(self.user_pool, h_a_i)
         h_s_u = torch.sparse.mm(self.user_pool, h_s_i)
         if self.cue_encoder == "soil_full":
@@ -637,13 +659,27 @@ class MAGNET(GeneralRecommender):
             h_s_u, h_s_i = torch.split(
                 text_nodes, [self.n_users, self.n_items], dim=0)
         if self.cue_normalization == "l2_all":
-            h_a_u, h_s_u = F.normalize(h_a_u, dim=-1), F.normalize(h_s_u, dim=-1)
+            calibrated = [z_u, z_i, h_a_u, h_a_i, h_s_u, h_s_i]
+            calibrated = [_source_calibrate(value) for value in calibrated]
+            z_u, z_i, h_a_u, h_a_i, h_s_u, h_s_i = calibrated
         elif self.cue_normalization == "layernorm_all":
+            z_u = F.layer_norm(z_u, (self.embedding_dim,))
+            z_i = F.layer_norm(z_i, (self.embedding_dim,))
             h_a_u = F.layer_norm(h_a_u, (self.embedding_dim,))
+            h_a_i = F.layer_norm(h_a_i, (self.embedding_dim,))
             h_s_u = F.layer_norm(h_s_u, (self.embedding_dim,))
+            h_s_i = F.layer_norm(h_s_i, (self.embedding_dim,))
         elif self.cue_normalization == "l2_content":
-            h_a_u, h_s_u = F.normalize(h_a_u, dim=-1), F.normalize(h_s_u, dim=-1)
-        return z_u, z_i, h_a_u, h_a_i, h_s_u, h_s_i
+            content = [h_a_u, h_a_i, h_s_u, h_s_i]
+            content = [_source_calibrate(value) for value in content]
+            h_a_u, h_a_i, h_s_u, h_s_i = content
+        elif self.cue_normalization not in {"none", "input_l2"}:
+            raise ValueError("unknown cue normalization: {}".format(
+                self.cue_normalization))
+        outputs = (z_u, z_i, h_a_u, h_a_i, h_s_u, h_s_i)
+        if return_views:
+            return outputs, {"ui": z_ui, "uig": z_uig}
+        return outputs
 
     def _pair_scores(self, z_u, z_i, h_a_u, h_a_i, h_s_u, h_s_i, collect_stats=False):
         pi, selected, selected_weight = self.router(z_u, z_i, h_a_u, h_a_i, h_s_u, h_s_i)
@@ -687,8 +723,8 @@ class MAGNET(GeneralRecommender):
                 target_pi.scatter_(1, selected, selected_target_weight)
             if (target_pi is not None and self.stage2_blend_epochs > 0):
                 stage2_age = max(
-                    1, int(self.epochs_seen.item() -
-                           self.stage2_start_epoch.item()) + 1)
+                    1, int(self.global_step.item()) + 1 -
+                    int(self.stage2_start_step.item()) + 1)
                 blend_alpha = min(
                     1.0, stage2_age / float(self.stage2_blend_epochs))
                 if blend_alpha < 1.0:
@@ -804,54 +840,35 @@ class MAGNET(GeneralRecommender):
         instance_h = -(pi.clamp_min(eps) * pi.clamp_min(eps).log()).sum(dim=-1).mean()
         instance_h_norm = instance_h / math.log(self.num_experts)
         mi_norm = (h_norm - instance_h_norm).clamp_min(0.0)
-        if self.training and self.trigger_unit == "step" and int(self.routing_stage.item()) == 1:
-            if h_norm.detach().item() >= self.entropy_threshold:
-                self.routing_trigger_count.add_(1)
-            else:
-                self.routing_trigger_count.zero_()
-            if int(self.routing_trigger_count.item()) >= self.trigger_window:
-                self.routing_stage.fill_(2)
-                self.stage2_start_epoch.copy_(self.epochs_seen)
-
         # Both terms are normalized to [0, 1].
         coverage_deficit = 1.0 - h_norm
-        if self.routing_trigger == "mi":
-            if int(self.routing_stage.item()) == 1:
-                exploration_deficit = 1.0 - instance_h_norm
-                exploration_active = (
-                    self.exploration_warmup_epochs <= 0 or
-                    int(self.epochs_seen.item()) < self.exploration_warmup_epochs)
-                loss = (self.lambda_coverage * coverage_deficit +
-                        (self.lambda_exploration if exploration_active else 0.0) *
-                        exploration_deficit)
-            else:
-                if self.stage2_objective == "mi":
-                    # Minimize conditional routing entropy while preserving
-                    # population-level expert diversity. This is the negative
-                    # mutual-information objective H(E|X) - H(E), with an
-                    # optional extra coverage guard for finite mini-batches.
-                    loss = (self.lambda_stage2_mi *
-                            (instance_h_norm - h_norm) +
-                            self.lambda_stage2_coverage * coverage_deficit)
-                else:
-                    loss = (self.lambda_confidence * instance_h_norm +
-                            self.lambda_stage2_coverage * coverage_deficit)
-            return loss, h_norm, instance_h_norm, mi_norm
-
         if int(self.routing_stage.item()) == 1:
-            loss = self.lambda_coverage * coverage_deficit
+            exploration_deficit = 1.0 - instance_h_norm
+            current_step = int(self.global_step.item()) + 1
+            exploration_active = current_step <= self.exploration_updates
+            loss = (self.lambda_coverage * coverage_deficit +
+                    (self.lambda_exploration if exploration_active else 0.0) *
+                    exploration_deficit)
         else:
-            loss = self.lambda_confidence * h_norm * instance_h
+            if self.stage2_objective == "mi":
+                # Minimize H(E|X)-H(E), with a population-coverage guard.
+                loss = (self.lambda_stage2_mi *
+                        (instance_h_norm - h_norm) +
+                        self.lambda_stage2_coverage * coverage_deficit)
+            else:
+                loss = (self.lambda_confidence * instance_h_norm +
+                        self.lambda_stage2_coverage * coverage_deficit)
         return loss, h_norm, instance_h_norm, mi_norm
 
-    def _mean_js(self):
-        values = torch.stack([expert.js_to_template() for expert in self.experts])
+    def _mean_anchor_kl(self):
+        values = torch.stack([expert.kl_to_template() for expert in self.experts])
         return values.mean(), values
 
     def _symmetric_info_nce(self, left, right):
         left = F.normalize(left, dim=-1)
         right = F.normalize(right, dim=-1)
-        logits = torch.matmul(left, right.transpose(0, 1)) / self.cue_alignment_temperature
+        logits = (torch.matmul(left, right.transpose(0, 1)) /
+                  self.view_contrast_temperature)
         labels = torch.arange(logits.shape[0], device=logits.device)
         return 0.5 * (F.cross_entropy(logits, labels) +
                       F.cross_entropy(logits.transpose(0, 1), labels))
@@ -865,7 +882,8 @@ class MAGNET(GeneralRecommender):
 
     def calculate_loss(self, interaction):
         users, pos_items, neg_items = interaction[0], interaction[1], interaction[2]
-        z_u_all, z_i_all, h_a_u_all, h_a_i_all, h_s_u_all, h_s_i_all = self.encode()
+        encoded, view_representations = self.encode(return_views=True)
+        z_u_all, z_i_all, h_a_u_all, h_a_i_all, h_s_u_all, h_s_i_all = encoded
         z_u = z_u_all[users]
         h_a_u = h_a_u_all[users]
         h_s_u = h_s_u_all[users]
@@ -877,17 +895,19 @@ class MAGNET(GeneralRecommender):
         bpr = -F.logsigmoid(pos_score - neg_score).mean()
         # Routing regularization follows Algorithm 2 and is estimated on observed pairs.
         routing, h_norm, instance_h_norm, mi_norm = self._routing_loss(pi_pos)
-        mean_js, _ = self._mean_js()
-        template_term = self.lambda_template * mean_js
-        if self.lambda_cue_alignment > 0:
-            cue_alignment = 0.25 * (
-                self._symmetric_info_nce(z_i_all[pos_items], h_a_i_all[pos_items]) +
-                self._symmetric_info_nce(z_i_all[pos_items], h_s_i_all[pos_items]) +
-                self._symmetric_info_nce(z_u, h_a_u) +
-                self._symmetric_info_nce(z_u, h_s_u))
+        mean_anchor_kl, _ = self._mean_anchor_kl()
+        anchor_term = self.lambda_anchor * mean_anchor_kl
+        if self.lambda_view_contrast > 0 and view_representations["uig"] is not None:
+            unique_users = torch.unique(users)
+            unique_items = torch.unique(pos_items) + self.n_users
+            z_ui = view_representations["ui"]
+            z_uig = view_representations["uig"]
+            view_contrast = 0.5 * (
+                self._symmetric_info_nce(z_ui[unique_users], z_uig[unique_users]) +
+                self._symmetric_info_nce(z_ui[unique_items], z_uig[unique_items]))
         else:
-            cue_alignment = bpr.new_zeros(())
-        cue_alignment_term = self.lambda_cue_alignment * cue_alignment
+            view_contrast = bpr.new_zeros(())
+        view_contrast_term = self.lambda_view_contrast * view_contrast
         if self.lambda_soil_cl1 > 0 or self.lambda_soil_cl2 > 0:
             side_u = h_a_u + h_s_u
             side_i = h_a_i_all[pos_items] + h_s_i_all[pos_items]
@@ -910,13 +930,17 @@ class MAGNET(GeneralRecommender):
         learnable_logits = [expert.logit for expert in self.experts if expert.mode == "learnable"]
         if self.probe_grad_ratio and learnable_logits:
             bpr_grads = torch.autograd.grad(bpr, learnable_logits, retain_graph=True, allow_unused=True)
-            js_grads = torch.autograd.grad(mean_js, learnable_logits, retain_graph=True, allow_unused=True)
+            anchor_grads = torch.autograd.grad(
+                mean_anchor_kl, learnable_logits, retain_graph=True, allow_unused=True)
             bpr_norm = torch.sqrt(sum((g.square().sum() for g in bpr_grads if g is not None), bpr.new_zeros(())))
-            js_norm = torch.sqrt(sum((g.square().sum() for g in js_grads if g is not None), bpr.new_zeros(())))
-            grad_ratio = self.lambda_template * js_norm / bpr_norm.clamp_min(1e-12)
+            anchor_norm = torch.sqrt(sum(
+                (g.square().sum() for g in anchor_grads if g is not None),
+                bpr.new_zeros(())))
+            grad_ratio = self.lambda_anchor * anchor_norm / bpr_norm.clamp_min(1e-12)
 
-        total = bpr + routing + template_term + cue_alignment_term + soil_cl_term
+        total = bpr + routing + anchor_term + view_contrast_term + soil_cl_term
         with torch.no_grad():
+            self._pending_h_cov = float(h_norm.detach().item())
             stats = self._epoch_stats
             if float(self.initial_mi_norm.item()) < 0:
                 self.initial_h_norm.copy_(h_norm.detach())
@@ -925,9 +949,9 @@ class MAGNET(GeneralRecommender):
             stats["steps"] += 1
             stats["bpr"] += bpr.item()
             stats["routing"] += routing.item()
-            stats["mean_js"] += mean_js.item()
-            stats["cue_alignment"] += cue_alignment.item()
-            stats["ratio_loss"] += (template_term / bpr.clamp_min(1e-12)).item()
+            stats["mean_anchor_kl"] += mean_anchor_kl.item()
+            stats["view_contrast"] += view_contrast.item()
+            stats["ratio_loss"] += (anchor_term / bpr.clamp_min(1e-12)).item()
             stats["h_norm"] += h_norm.item()
             stats["instance_h_norm"] += instance_h_norm.item()
             stats["mi_norm"] += mi_norm.item()
@@ -971,18 +995,20 @@ class MAGNET(GeneralRecommender):
         return {
             "config_id": self.config_id,
             "routing_stage": int(self.routing_stage.item()),
+            "global_step": int(self.global_step.item()),
+            "max_optimization_updates": self.max_optimization_updates,
+            "exploration_updates": self.exploration_updates,
+            "stage2_start_step": int(self.stage2_start_step.item()),
             "epochs_seen": int(self.epochs_seen.item()),
             "routing_trigger_count": int(self.routing_trigger_count.item()),
-            "mi_ema": float(self.mi_ema.item()),
-            "mi_prev_ema": float(self.mi_prev_ema.item()),
             "initial_h_norm": float(self.initial_h_norm.item()),
             "initial_instance_h_norm": float(self.initial_instance_h_norm.item()),
             "initial_mi_norm": float(self.initial_mi_norm.item()),
             "steps": int(stats["steps"]),
             "bpr": stats["bpr"] / n,
             "routing_loss": stats["routing"] / n,
-            "mean_js": stats["mean_js"] / n,
-            "cue_alignment": stats["cue_alignment"] / n,
+            "mean_anchor_kl": stats["mean_anchor_kl"] / n,
+            "view_contrast": stats["view_contrast"] / n,
             "ratio_loss": stats["ratio_loss"] / n,
             "ratio_grad": stats["ratio_grad"] / max(stats["ratio_grad_count"], 1),
             "h_norm": stats["h_norm"] / n,
@@ -1000,16 +1026,13 @@ class MAGNET(GeneralRecommender):
         for name, expert in zip(TEMPLATE_NAMES, self.experts):
             w = expert.get_weights()
             template = expert.template
-            if w is None:
-                rows.append({"name": name, "mode": "homogeneous"})
-                continue
             delta = w.detach() - template
             rows.append({
                 "name": name,
                 "mode": expert.mode,
                 "template": template.detach().cpu().tolist(),
                 "weight": w.detach().cpu().tolist(),
-                "js": float(expert.js_to_template().detach().cpu()),
+                "anchor_kl": float(expert.kl_to_template().detach().cpu()),
                 "l1_drift": float(delta.abs().sum().detach().cpu()),
                 "l2_drift": float(delta.square().sum().sqrt().detach().cpu()),
                 "max_abs_drift": float(delta.abs().max().detach().cpu()),

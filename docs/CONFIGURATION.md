@@ -32,8 +32,8 @@ The executable defaults and paper DV profile use the same `k=20`, `r=200` graph 
 
 | Key | Values | Default | Meaning |
 |---|---|---|---|
-| `input_feature_l2` | bool | true | L2-normalize raw modality features before projection |
-| `cue_normalization` | `none`, `input_l2`, `l2_all`, `l2_content`, `layernorm_all` | `l2_all` | calibration applied to routing/expert cues |
+| `input_feature_l2` | bool | false | optional raw-feature preprocessing; disabled in the paper profiles |
+| `cue_normalization` | `none`, `input_l2`, `l2_all`, `l2_content`, `layernorm_all` | `l2_all` | source calibration after projection and history pooling; `l2_all` uses epsilon `1e-8` |
 | `cue_encoder` | `linear`, `soil_graph`, `linear_graph`, `soil_full` | `linear` | content cue encoder family |
 | `cue_graph_layers` | int | 1 | item cue graph propagation layers |
 | `cue_user_pool` | `mean`, `symmetric`, `soil` | `mean` | training-history cue aggregation |
@@ -41,11 +41,16 @@ The executable defaults and paper DV profile use the same `k=20`, `r=200` graph 
 | `knn_i` | int | dataset-specific | SOIL interest selection count |
 | `knn_a` | int | dataset-specific | SOIL attractive graph parameter |
 
+The paper path passes supplied fixed features directly to their affine projections. Projected item
+cues are pooled over each user's training history, and only then are the resulting B/A/S source
+representations calibrated before template fusion. Router inputs receive a separate component-wise
+normalization inside `Router.forward`.
+
 ## Expert bank
 
 | Key | Values | Default | Meaning |
 |---|---|---|---|
-| `template_mode` | `fixed`, `learnable`, `homogeneous` | `fixed` | fixed triplets, trainable triplets, or unstructured expert inputs |
+| `template_mode` | `fixed`, `learnable`, `homogeneous` | `fixed` | fixed triplets, trainable triplets, or uniform triplets with matched heads |
 | `template_bank` | `default`, `uniform`, JSON path | `default` | nine source triplets |
 | `template_init_temperature` | positive float | 1.0 | temperature applied to initial triplets |
 | `template_freeze_epochs` | int | 0 | initial epochs with learned triplets detached |
@@ -55,7 +60,7 @@ The executable defaults and paper DV profile use the same `k=20`, `r=200` graph 
 | `dropout` | float | 0.2 | expert MLP dropout |
 | `metric_score_scale` | float | 5.0 | fixed scale for cosine/metric heads |
 | `anchor_content_scale` | float | 1.0 | content contribution in anchored heads |
-| `lambda_template` | nonnegative float | 0.0 | template anchoring regularizer |
+| `lambda_anchor` | nonnegative float | 0.0 | forward `KL(w_learn || w_0)` anchoring coefficient |
 
 The paper path uses `scalar_mlp`. Compatibility and controlled-analysis heads are
 `behavior_dot`, `soil_fusion_dot`, `dot`,
@@ -68,20 +73,22 @@ The paper path uses `scalar_mlp`. Compatibility and controlled-analysis heads ar
 
 | Key | Values/default | Meaning |
 |---|---|---|
-| `router_use_modality` | true | include B/A/S user and item cues; false zero-masks A/S slots while retaining the same `6d -> E` gate |
-| `routing_trigger` | `entropy` | trigger family (`entropy` or `mi`) |
-| `trigger_unit` | `epoch` | update trigger state per step or epoch |
+| `router_use_modality` | true | include B/A/S user and item cues; false zero-masks A/S slots while retaining the same `6d -> E` gate shape and parameter count |
 | `entropy_threshold` | 0.90 | normalized population entropy threshold |
-| `mi_threshold` | 0.05 | normalized MI proxy threshold for MI-triggered runs |
-| `mi_ema_beta` | 0.50 | MI exponential-moving-average coefficient |
-| `trigger_window` | 4 | consecutive qualifying updates before stage transition |
-| `min_stage1_epochs` | 10 | minimum coverage-stage duration (5% of 200 epochs) |
-| `dense_stage1_forward` | true | evaluate dense expert mixture during stage 1 |
-| `dense_stage2_forward` | false | normally use sparse Top-K after transition |
+| `trigger_window` | 4 | consecutive qualifying optimization steps before the one-way transition; Stage 2 starts on the following step |
+| `exploration_fraction` | 0.05 | fraction of the fixed maximum update budget used by the Stage-1 exploration term |
+| `dense_stage1_forward` | false | compatibility option for representation-level analysis heads; the paper scalar heads remain sparse |
+| `dense_stage2_forward` | false | compatibility option for representation-level analysis heads; the paper scalar heads remain sparse |
 | `stage2_sparse_mode` | `renorm` | `renorm` or `mass_preserving` |
 | `stage2_blend_epochs` | 0 | gradual dense-to-sparse transition duration |
 | `stage2_global_lr_scale` | 1.0 | all-parameter LR multiplier at stage 2 |
 | `stage2_router_lr_scale` | 1.0 | router gradient multiplier during stage 2 |
+
+The schedule is optimization-step based and has no minimum Stage-1 duration. The fourth
+consecutive qualifying step completes under Stage 1; `post_optimization_step` activates Stage 2
+for the following update. The exploration length is
+`floor(exploration_fraction * max_optimization_updates)` and affects only the transient Stage-1
+exploration term.
 
 ## Loss coefficients
 
@@ -94,9 +101,8 @@ The paper path uses `scalar_mlp`. Compatibility and controlled-analysis heads ar
 | `lambda_stage2_mi` | 1.80 | MI specialization objective |
 | `lambda_stage2_coverage` | 0.60 | stage-2 coverage guard |
 | `stage2_objective` | `mi` | `legacy` or `mi` |
-| `exploration_warmup_epochs` | 10 | duration of early exploration term |
-| `lambda_cue_alignment` | 0.01 | symmetric view/cue InfoNCE |
-| `cue_alignment_temperature` | 0.5 | InfoNCE temperature |
+| `lambda_view_contrast` | 0.01 | symmetric InfoNCE between observed- and augmented-view representations; zero for SV |
+| `view_contrast_temperature` | 0.5 | structural-view InfoNCE temperature |
 | `lambda_soil_cl1` | 0.0 | retained SOIL contrastive term 1 |
 | `lambda_soil_cl2` | 0.0 | retained SOIL contrastive term 2 |
 

@@ -14,13 +14,13 @@ used because they drift; symbols are mapped to stable classes and methods.
 | Source calibration | `MAGNET.encode` | `cue_normalization` |
 | Canonical 3×3 templates | `TEMPLATE_NAMES`, `MAGNET._load_template_bank` | `template_bank` |
 | Fixed/learnable/homogeneous experts | `TripletExpert` | `template_mode` |
-| Interaction-conditioned router | `Router.forward` | `router_use_modality`, `router_top_k`; behavior-only zero-masks A/S slots without changing gate capacity |
+| Interaction-conditioned router | `Router.forward` | `router_use_modality`, `router_top_k`; behavior-only zero-masks A/S slots while retaining the `6d -> E` gate shape and parameter count |
 | Sparse expert aggregation | `MAGNET._pair_scores` | `expert_head`, `stage2_sparse_mode` |
 | Pairwise ranking objective | `MAGNET.calculate_loss` | negative sampling in `overall.yaml` |
 | Coverage and specialization losses | `MAGNET._routing_loss` | `lambda_*`, `stage2_objective` |
-| Entropy/MI stage transition | `MAGNET.post_epoch_processing` | `routing_trigger`, thresholds, window |
-| Template anchoring diagnostic | `TripletExpert.js_to_template` | `lambda_template` |
-| View/cue contrastive terms | `MAGNET._symmetric_info_nce` | `lambda_cue_alignment`, temperature |
+| Step-level entropy transition | `MAGNET.post_optimization_step` | `entropy_threshold`, `trigger_window` |
+| Forward-KL template anchoring | `TripletExpert.kl_to_template` | `lambda_anchor` |
+| Structural-view contrast | `MAGNET._symmetric_info_nce` | `lambda_view_contrast`, `view_contrast_temperature` |
 | Validation-selected checkpoint | `MagnetTrainer.fit` | `valid_metric`, `stopping_step` |
 | Test-once evaluation | `tools/evaluate_best_once.py` | `test_once.json` |
 | Routing interpretability | `MAGNET.epoch_diagnostics` | `epoch_trace.json`, `summary.json` |

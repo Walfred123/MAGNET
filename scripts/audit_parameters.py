@@ -26,7 +26,7 @@ def magnet_default_formula(n_users, n_items, visual_dim, text_dim,
                            router_use_modality=True):
     """Return the default scalar-MLP MAGNET parameter breakdown."""
     # The behavior-only control zero-masks A/S slots but retains the same 6d
-    # gate, so router capacity is independent of router_use_modality.
+    # gate, so router shape/count is independent of router_use_modality.
     router_sources = 6
     expert_params = num_experts * (
         (2 * embedding_dim) * embedding_dim + embedding_dim

@@ -52,8 +52,10 @@ def main():
             run_dir.mkdir(parents=True, exist_ok=True)
             override = dict(base)
             override.update({
-                "config_id": "{}_{}_s{}".format(
-                    base.get("config_id", "magnet"), dataset, seed),
+                # Keep one method/dataset identity across seeds so the
+                # aggregator forms a five-run mean/sample-SD group.
+                "config_id": "{}_{}".format(
+                    base.get("config_id", "magnet"), dataset),
                 "seed": [seed],
                 "gpu_id": args.gpu_ids[index % len(args.gpu_ids)],
                 "run_dir": str(run_dir),

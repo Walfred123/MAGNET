@@ -10,7 +10,7 @@ Status date: 2026-08-16
 - [x] Five dataset adapters included: Baby, Sports, Clothing, Electronics, MicroLens-100K.
 - [x] Official MicroLens/MMRec sources, format normalizer, and paper-statistics check included.
 - [x] Paper-facing DV/SV profile and exact Equation 9 template bank encoded.
-- [x] Four composable ablation overrides included.
+- [x] Five composable ablation overrides included.
 - [x] Repeated-run planner and one-time checkpoint evaluator included.
 - [x] Result aggregation and Markdown/LaTeX table export included.
 - [x] Dataset inspection and checksum-manifest verification included.
@@ -18,7 +18,7 @@ Status date: 2026-08-16
       upstream attribution, security and contribution guidance included.
 - [x] All Python sources parse.
 - [x] All JSON and YAML configuration files parse.
-- [x] Ten standard-library release tests pass.
+- [x] Fifteen standard-library release tests pass.
 - [x] Public-release path/secret scan passes.
 - [x] Repeated-run dry plan and aggregation/export interface smoke tests pass.
 

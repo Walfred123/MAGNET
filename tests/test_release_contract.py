@@ -42,8 +42,15 @@ class ReleaseContractTest(unittest.TestCase):
         self.assertEqual(config["magnet_graph_k"], 20)
         self.assertEqual(config["magnet_graph_r"], 200)
         self.assertEqual(config["seed"], [9, 672, 5368, 12784, 2025])
-        self.assertEqual(config["routing_trigger"], "entropy")
         self.assertEqual(config["trigger_window"], 4)
+        self.assertEqual(config["exploration_fraction"], 0.05)
+        self.assertFalse(config["input_feature_l2"])
+        self.assertEqual(config["lambda_view_contrast"], 0.01)
+        for forbidden in (
+                "routing_trigger", "trigger_unit", "min_stage1_epochs",
+                "exploration_warmup_epochs", "lambda_cue_alignment",
+                "max_optimization_updates"):
+            self.assertNotIn(forbidden, config)
 
     def test_embedded_templates_match_paper_file(self):
         source = (ROOT / "models/magnet.py").read_text(encoding="utf-8")
@@ -101,14 +108,14 @@ class ReleaseContractTest(unittest.TestCase):
         ).read_text(encoding="utf-8"))
         non_architecture = {
             "config_id", "view_mode", "aug_graph_source", "aug_view_weight",
-            "magnet_graph_k", "magnet_graph_r",
+            "magnet_graph_k", "magnet_graph_r", "lambda_view_contrast",
         }
         for key in non_architecture:
             sv.pop(key, None)
             dv.pop(key, None)
         self.assertEqual(sv, dv)
 
-    def test_behavior_only_router_retains_capacity(self):
+    def test_behavior_only_router_retains_gate_shape_and_parameter_count(self):
         source = (ROOT / "models/magnet.py").read_text(encoding="utf-8")
         self.assertIn("self.gate = nn.Linear(6 * dim, num_experts)", source)
         self.assertIn("h_a_u = torch.zeros_like(h_a_u)", source)
@@ -121,6 +128,53 @@ class ReleaseContractTest(unittest.TestCase):
         behavior_only = audit.magnet_default_formula(
             *common, router_use_modality=False)
         self.assertEqual(full, behavior_only)
+
+    def test_step_schedule_contract(self):
+        source = (ROOT / "models/magnet.py").read_text(encoding="utf-8")
+        trainer = (ROOT / "common/trainer.py").read_text(encoding="utf-8")
+        self.assertIn("self.exploration_updates = int(math.floor(", source)
+        self.assertIn("current_step = int(self.global_step.item()) + 1", source)
+        self.assertIn("current_step <= self.exploration_updates", source)
+        self.assertIn("def post_optimization_step(self):", source)
+        self.assertIn("self.global_step.add_(1)", source)
+        self.assertIn("self.routing_trigger_count.zero_()", source)
+        self.assertIn("self.stage2_start_step.fill_(int(self.global_step.item()) + 1)", source)
+        self.assertNotIn("min_stage1_epochs", source)
+        self.assertNotIn("trigger_unit", source)
+        self.assertIn("self.optimizer.step()", trainer)
+        self.assertIn("self.model.post_optimization_step()", trainer)
+
+    def test_view_contrast_and_calibration_contract(self):
+        source = (ROOT / "models/magnet.py").read_text(encoding="utf-8")
+        self.assertIn('return outputs, {"ui": z_ui, "uig": z_uig}', source)
+        self.assertIn('view_representations["ui"]', source)
+        self.assertIn('view_representations["uig"]', source)
+        self.assertIn("h_a_u = torch.sparse.mm(self.user_pool, h_a_i)", source)
+        calibration = source.index('if self.cue_normalization == "l2_all":')
+        pooling = source.index("h_a_u = torch.sparse.mm(self.user_pool, h_a_i)")
+        self.assertLess(pooling, calibration)
+        self.assertIn("torch.linalg.vector_norm(", source)
+        self.assertIn("keepdim=True) + 1.0e-8", source)
+        self.assertIn("calibrated = [_source_calibrate(value)", source)
+
+    def test_homogeneous_and_anchor_controls(self):
+        source = (ROOT / "models/magnet.py").read_text(encoding="utf-8")
+        self.assertIn('template = torch.full_like(template, 1.0 / 3.0)', source)
+        self.assertIn('in_dim = dim if head in {"hadamard_mlp", "behavior_plus_hadamard"} else 2 * dim', source)
+        self.assertIn("return (w * (w.log() - t.log())).sum()", source)
+        anchored = json.loads((
+            ROOT / "configs/ablations/anchored_learnable_templates.json"
+        ).read_text(encoding="utf-8"))
+        free = json.loads((
+            ROOT / "configs/ablations/free_learnable_templates.json"
+        ).read_text(encoding="utf-8"))
+        self.assertEqual(anchored["lambda_anchor"], 0.05)
+        self.assertEqual(free["lambda_anchor"], 0.0)
+
+    def test_repeated_runs_share_aggregation_identity_across_seeds(self):
+        source = (ROOT / "scripts/run_repeated.py").read_text(encoding="utf-8")
+        config_assignment = source.split('"config_id":', 1)[1].split('"seed":', 1)[0]
+        self.assertNotIn("seed", config_assignment)
 
     def test_default_head_does_not_register_metric_mlp(self):
         source = (ROOT / "models/magnet.py").read_text(encoding="utf-8")

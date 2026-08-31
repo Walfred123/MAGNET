@@ -166,6 +166,8 @@ class Trainer(AbstractTrainer):
             if self.clip_grad_norm:
                 clip_grad_norm_(self.model.parameters(), **self.clip_grad_norm)
             self.optimizer.step()
+            if hasattr(self.model, 'post_optimization_step'):
+                self.model.post_optimization_step()
             loss_batches.append(loss.detach())
             # for test
             #if batch_idx == 0:
