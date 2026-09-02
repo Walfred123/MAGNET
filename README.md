@@ -18,7 +18,7 @@ are not required by the implementation and are not included.
 - Core MAGNET model, SOIL baseline, trainer, fixed-split loader, full-sort evaluator: included.
 - Train-only MAGNET and SOIL graph builders: included.
 - Repeated-run launcher and checkpoint evaluator: included.
-- Paper-facing DV/SV configurations and four ablation overrides: included.
+- Paper-facing DV/SV configurations and five ablation overrides: included.
 - Dataset adapters: Baby, Sports, Clothing, Electronics (`elec`), and MicroLens-100K
   (`microlens`).
 - Historical logs, run registries, raw datasets, and checkpoints: not redistributed.
