@@ -24,6 +24,8 @@ are not required by the implementation and are not included.
 - Historical logs, run registries, raw datasets, and checkpoints: not redistributed.
 - MicroLens-100K normalization, statistics check, graph construction, and repeated-run commands:
   included.
+- Final data-contract and documentation cleanup: statically reviewed. The clean Linux/CUDA
+  smoke run remains pending; see [`docs/RELEASE_CHECKLIST.md`](docs/RELEASE_CHECKLIST.md).
 
 ## Method at a glance
 
@@ -237,9 +239,12 @@ python main.py \
   --data-root data \
   --run-dir runs/paper/baby/seed_2025 \
   --seed 2025 \
-  --gpu-id 0 \
-  --evaluate-test
+  --gpu-id 0
 ```
+
+The paper profile selects `best.pt` on validation and leaves test evaluation to the separate
+checkpoint command below. For a two-epoch DV execution check, follow
+[`docs/REPRODUCTION.md`](docs/REPRODUCTION.md#level-2-bounded-dual-view-smoke-run).
 
 The run directory contains:
 
@@ -301,7 +306,7 @@ python scripts/export_table.py \
 ## Evaluate a retained checkpoint once
 
 ```bash
-python tools/evaluate_best_once.py \
+python -m tools.evaluate_best_once \
   --dataset baby \
   --config runs/paper/baby/seed_2025/resolved_config.json \
   --run-dir runs/paper/baby/seed_2025

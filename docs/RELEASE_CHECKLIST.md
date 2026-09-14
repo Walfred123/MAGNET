@@ -1,8 +1,21 @@
 # Release candidate checklist
 
-Status date: 2026-08-16
+Status date: 2026-09-14
 
-## Completed locally on macOS
+## Final source and documentation review
+
+- [x] Align Baby/Sports density and Clothing average interactions per user with the final paper.
+- [x] Update `CITATION.cff` to the current `jidaivita/MAGNET` repository URL.
+- [x] Add a read-only minimum-four-interactions check over the complete interaction table,
+      including explicit empty-table and missing-user-ID errors and a JSON report field.
+- [x] Add inspector boundary regression cases with input-file hash comparisons.
+- [x] Prepare the seed-9, two-epoch DV smoke override with validation every epoch.
+- [x] Align README and reproduction commands with validation selection and independent test.
+- [x] Statically review the scoped diff, Python syntax, JSON configuration, and entry-point wiring.
+
+The new inspector cases and numerical smoke procedure have not been executed in this revision.
+
+## Previously completed locally on macOS (2026-08-16)
 
 - [x] MAGNET model, SOIL baseline, trainer, loader, evaluator, graph builders included.
 - [x] Internal absolute paths removed from executable defaults and public artifacts.
@@ -22,8 +35,9 @@ Status date: 2026-08-16
 - [x] Public-release path/secret scan passes.
 - [x] Repeated-run dry plan and aggregation/export interface smoke tests pass.
 
-## Required before public GitHub merge
+## Pending execution and release verification
 
+- [ ] Re-run release-integrity checks and the inspector boundary cases in the declared environment.
 - [ ] Install the declared PyTorch environment in a clean Linux/CUDA workspace.
 - [ ] Run one CPU or GPU synthetic forward/loss/backward smoke test.
 - [ ] Validate one real dataset with `inspect_dataset.py`.
@@ -37,6 +51,8 @@ Status date: 2026-08-16
 
 ## Verification boundary
 
-The local Mac did not contain PyTorch, SciPy, PyYAML, LMDB, or the multimodal datasets at audit
-time. Therefore source/configuration/release-integrity checks are verified, while numerical model
-execution remains pending a clean Linux/CUDA smoke run. No synthetic numerical result is included.
+The final cleanup is limited to source and documentation review. No dataset inspection, unit test,
+graph build, training run, or checkpoint evaluation was executed for this revision. Numerical
+execution remains pending the clean Linux/CUDA procedure in [`REPRODUCTION.md`](REPRODUCTION.md).
+The earlier checklist records historical local checks, not a new pass of the current revision.
+Record the tested commit and retained run artifacts before checking the pending execution items.

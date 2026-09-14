@@ -16,9 +16,9 @@ Counts are measured before the shared fixed 8:1:1 split.
 
 | Dataset | Domain | Users | Items | Interactions | Density | Avg./user |
 |---|---|---:|---:|---:|---:|---:|
-| Baby | E-commerce | 19,445 | 7,050 | 160,792 | 0.1174% | 8.27 |
-| Sports | E-commerce | 35,598 | 18,357 | 296,337 | 0.0454% | 8.32 |
-| Clothing | E-commerce | 39,387 | 23,033 | 278,677 | 0.0307% | 7.07 |
+| Baby | E-commerce | 19,445 | 7,050 | 160,792 | 0.1173% | 8.27 |
+| Sports | E-commerce | 35,598 | 18,357 | 296,337 | 0.0453% | 8.32 |
+| Clothing | E-commerce | 39,387 | 23,033 | 278,677 | 0.0307% | 7.08 |
 | Electronics | E-commerce | 192,403 | 63,001 | 1,689,188 | 0.0139% | 8.78 |
 | MicroLens-100K | Short video | 100,000 | 19,738 | 719,405 | 0.0364% | 7.19 |
 
@@ -64,7 +64,13 @@ rejects a MAGNET graph without that certification.
 - No validation or test interactions are used for graph augmentation or history pooling.
 
 Run `scripts/inspect_dataset.py` before building graphs. It checks the interaction columns, split
-labels, feature row counts, and reports shapes without modifying input files.
+labels, feature row counts, and a minimum of four interactions per user over the complete
+interaction table, reporting this minimum as `min_interactions_per_user`. Empty tables and
+missing user identifiers are rejected. The check does not filter data, change IDs, or regenerate
+splits; it does not require four training interactions per user.
+
+For Amazon, use MMRec's processed interaction files, which already satisfy this minimum.
+The MAGNET loader does not apply an additional minimum-interaction filter or regenerate the split.
 
 ## MicroLens-100K source and preparation
 

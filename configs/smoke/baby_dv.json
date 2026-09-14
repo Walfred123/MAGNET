@@ -1,0 +1,7 @@
+{
+  "config_id": "smoke_baby_dv_s9",
+  "seed": [9],
+  "epochs": 2,
+  "eval_step": 1,
+  "evaluate_test": false
+}
