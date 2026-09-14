@@ -24,8 +24,9 @@ are not required by the implementation and are not included.
 - Historical logs, run registries, raw datasets, and checkpoints: not redistributed.
 - MicroLens-100K normalization, statistics check, graph construction, and repeated-run commands:
   included.
-- Final data-contract and documentation cleanup: statically reviewed. The clean Linux/CUDA
-  smoke run remains pending; see [`docs/RELEASE_CHECKLIST.md`](docs/RELEASE_CHECKLIST.md).
+- Release checks and a two-epoch synthetic CUDA smoke run: passed, including dual-view training,
+  validation-selected checkpointing, and independent test evaluation. The real-Baby run in a
+  clean environment remains pending; see [`docs/RELEASE_CHECKLIST.md`](docs/RELEASE_CHECKLIST.md).
 
 ## Method at a glance
 

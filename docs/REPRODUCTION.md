@@ -37,8 +37,9 @@ python scripts/build_magnet_aug_graph.py \
 
 ## Level 2: bounded dual-view smoke run
 
-This procedure is prepared but has not yet been executed for the current release. See
-[`RELEASE_CHECKLIST.md`](RELEASE_CHECKLIST.md) for the verification status.
+This real-Baby procedure in a clean environment remains pending. A synthetic CUDA functional
+smoke has passed the training, validation, checkpoint, and independent-test chain; see
+[`RELEASE_CHECKLIST.md`](RELEASE_CHECKLIST.md) for its scope and runtime.
 
 Start from a fresh clone and install the declared Linux/CUDA environment:
 
