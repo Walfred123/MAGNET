@@ -1,0 +1,5 @@
+{
+  "config_id": "hard_fixed_step",
+  "routing_schedule": "fixed_midpoint",
+  "lambda_exploration": 0
+}

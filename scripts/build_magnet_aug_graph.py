@@ -12,6 +12,8 @@ import torch
 def topk_neighbors(features, k, device, chunk_size=256):
     x = torch.from_numpy(features.astype(np.float32, copy=False)).to(device)
     x = torch.nn.functional.normalize(x, dim=-1)
+    if not 1 <= k < x.shape[0]:
+        raise ValueError("k must be positive and smaller than the item catalog")
     rows = []
     with torch.no_grad():
         for start in range(0, x.shape[0], chunk_size):
@@ -32,8 +34,12 @@ def main():
     parser.add_argument("--k", type=int, default=20)
     parser.add_argument("--r", type=int, default=200)
     parser.add_argument("--output", required=True)
+    parser.add_argument("--unfiltered", action="store_true",
+                        help="retain all candidates for the single-graph overlay control")
     args = parser.parse_args()
     started = time.time()
+    if args.r < 1:
+        raise ValueError("r must be positive")
 
     inter_file = args.inter_file
     if inter_file is None:
@@ -61,7 +67,7 @@ def main():
     induced_users = []
     induced_items = []
     for user, history_list in enumerate(histories):
-        history = np.asarray(history_list, dtype=np.int64)
+        history = np.unique(np.asarray(history_list, dtype=np.int64))
         if history.size == 0:
             continue
         candidates = np.unique(np.concatenate([
@@ -73,7 +79,7 @@ def main():
         image_score = image_norm[history].dot(image_norm[candidates].T)
         text_score = text_norm[history].dot(text_norm[candidates].T)
         scores = 0.5 * (image_score + text_score).sum(axis=0)
-        take = min(args.r, candidates.size)
+        take = candidates.size if args.unfiltered else min(args.r, candidates.size)
         selected = candidates[np.argpartition(scores, -take)[-take:]]
         induced_users.extend([user] * take)
         induced_items.extend(selected.tolist())
@@ -106,6 +112,7 @@ def main():
         "graph": graph,
         "metadata": {
             "k": args.k,
+            "filtering": "unfiltered" if args.unfiltered else "top_r",
             "r": args.r,
             "n_users": n_users,
             "n_items": n_items,
@@ -118,6 +125,7 @@ def main():
             "interaction_file": inter_file,
         },
     }
+    os.makedirs(os.path.dirname(os.path.abspath(args.output)), exist_ok=True)
     temp_path = args.output + ".tmp"
     torch.save(payload, temp_path)
     os.replace(temp_path, args.output)

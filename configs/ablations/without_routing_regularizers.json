@@ -1,0 +1,4 @@
+{
+  "config_id": "without_routing_regularizers",
+  "lambda_routing": 0
+}

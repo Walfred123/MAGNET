@@ -1,0 +1,7 @@
+{
+  "config_id": "unfiltered_overlay",
+  "view_mode": "overlay",
+  "lambda_view_contrast": 0,
+  "graph_filtering": "unfiltered",
+  "magnet_aug_graph_file": "magnet_aug_k20_unfiltered.pt"
+}

@@ -3,7 +3,7 @@
 """MAGNET implemented on the SOIL/MMRec-compatible execution stack.
 
 The framework supplies the standard x_label split, negative sampler and full-sort
-evaluator.  This module only implements the model described in the revision plan.
+evaluator.  This module only implements the model specified by the final TOIS manuscript.
 """
 
 import json
@@ -253,21 +253,31 @@ class MAGNET(GeneralRecommender):
         configured_coverage = config["lambda_coverage"]
         configured_confidence = config["lambda_confidence"]
         self.lambda_coverage = (
-            self.lambda_routing if configured_coverage is None
+            6.0 * self.lambda_routing if configured_coverage is None
             else float(configured_coverage))
         self.lambda_confidence = (
             self.lambda_routing if configured_confidence is None
             else float(configured_confidence))
         self.lambda_stage2_coverage = float(
-            config["lambda_stage2_coverage"] or 0.0)
+            2.0 * self.lambda_routing if config["lambda_stage2_coverage"] is None
+            else config["lambda_stage2_coverage"])
         self.stage2_objective = str(
             config["stage2_objective"] or "legacy").lower()
-        if self.stage2_objective not in {"legacy", "mi"}:
-            raise ValueError("stage2_objective must be 'legacy' or 'mi'")
-        self.lambda_stage2_mi = float(config["lambda_stage2_mi"] or 0.0)
+        if self.stage2_objective not in {"legacy", "mi", "population", "instance"}:
+            raise ValueError("unknown stage2_objective")
+        self.lambda_stage2_mi = float(
+            6.0 * self.lambda_routing if config["lambda_stage2_mi"] is None
+            else config["lambda_stage2_mi"])
         if self.lambda_stage2_mi < 0.0:
             raise ValueError("lambda_stage2_mi must be non-negative")
-        self.lambda_exploration = float(config["lambda_exploration"] or 0.0)
+        self.lambda_exploration = float(
+            self.lambda_routing if config["lambda_exploration"] is None
+            else config["lambda_exploration"])
+        self.l2_coefficient = float(config["weight_decay"] or 0.0)
+        self.explicit_l2_regularization = True
+        self.routing_schedule = str(config["routing_schedule"] or "entropy")
+        if self.routing_schedule not in {"entropy", "fixed_midpoint", "coverage_only", "instance_only", "single_stage"}:
+            raise ValueError("unknown routing_schedule")
         configured_exploration_fraction = config["exploration_fraction"]
         self.exploration_fraction = float(
             0.05 if configured_exploration_fraction is None
@@ -330,7 +340,7 @@ class MAGNET(GeneralRecommender):
 
         interaction = dataloader.inter_matrix(form="coo").astype(np.float32)
         self.register_buffer("norm_adj", self._normalized_bipartite_adj(interaction))
-        if self.view_mode == "dv":
+        if self.view_mode in {"dv", "overlay"}:
             dataset_path = os.path.abspath(os.path.join(
                 str(config["data_path"]), str(config["dataset"])))
             if self.aug_graph_source == "magnet":
@@ -339,6 +349,10 @@ class MAGNET(GeneralRecommender):
                 metadata = payload.get("metadata", {})
                 if metadata.get("split") != "x_label=0 only":
                     raise ValueError("augmented graph is not certified train-only")
+                filtering = metadata.get("filtering", "top_r")
+                expected_filtering = str(config["graph_filtering"] or "top_r")
+                if filtering != expected_filtering:
+                    raise ValueError("augmented graph filtering mismatch")
                 expected_metadata = {
                     "k": self.magnet_graph_k,
                     "r": self.magnet_graph_r,
@@ -470,15 +484,22 @@ class MAGNET(GeneralRecommender):
         print("MAGNET_ROUTER_AUDIT config_id={} input_dim={} modality_aware={}".format(
             self.config_id, actual_router_dim, router_use_modality), flush=True)
 
-        self.register_buffer("routing_stage", torch.tensor(1, dtype=torch.long))
+        self.register_buffer("routing_stage", torch.tensor(
+            2 if self.routing_schedule in {"instance_only", "single_stage"} else 1,
+            dtype=torch.long))
         self.register_buffer("global_step", torch.tensor(0, dtype=torch.long))
-        self.register_buffer("stage2_start_step", torch.tensor(-1, dtype=torch.long))
+        self.register_buffer("stage2_start_step", torch.tensor(
+            1 if self.routing_schedule in {"instance_only", "single_stage"} else -1, dtype=torch.long))
         self.register_buffer("routing_trigger_count", torch.tensor(0, dtype=torch.long))
         self.register_buffer("epochs_seen", torch.tensor(0, dtype=torch.long))
         self.register_buffer("initial_h_norm", torch.tensor(-1.0))
         self.register_buffer("initial_instance_h_norm", torch.tensor(-1.0))
         self.register_buffer("initial_mi_norm", torch.tensor(-1.0))
         self._pending_h_cov = None
+        self._pending_diagnostics = None
+        self._update_trace = []
+        self.register_buffer("stage_positive_events", torch.zeros(2, dtype=torch.long))
+        self.register_buffer("stage_selection_counts", torch.zeros((2, self.num_experts), dtype=torch.long))
         self._epoch_stats = self._new_epoch_stats()
 
     def _load_template_bank(self, config):
@@ -571,6 +592,7 @@ class MAGNET(GeneralRecommender):
 
     def pre_epoch_processing(self):
         self._epoch_stats = self._new_epoch_stats()
+        self._update_trace = []
 
     def post_epoch_processing(self):
         self.epochs_seen.add_(1)
@@ -588,14 +610,26 @@ class MAGNET(GeneralRecommender):
         if self._pending_h_cov is None:
             raise RuntimeError("missing routing statistic for optimization step")
         self.global_step.add_(1)
-        if int(self.routing_stage.item()) == 1:
-            if float(self._pending_h_cov) >= self.entropy_threshold:
-                self.routing_trigger_count.add_(1)
-            else:
-                self.routing_trigger_count.zero_()
-            if int(self.routing_trigger_count.item()) >= self.trigger_window:
-                self.routing_stage.fill_(2)
-                self.stage2_start_step.fill_(int(self.global_step.item()) + 1)
+        stage_used = int(self.routing_stage.item())
+        if self._pending_diagnostics is not None:
+            self._update_trace.append(dict(
+                self._pending_diagnostics, update=int(self.global_step.item()),
+                stage=stage_used))
+        if float(self._pending_h_cov) >= self.entropy_threshold:
+            self.routing_trigger_count.add_(1)
+        else:
+            self.routing_trigger_count.zero_()
+        switch = (
+            self.routing_schedule == "entropy" and
+            int(self.routing_trigger_count.item()) >= self.trigger_window
+        ) or (
+            self.routing_schedule == "fixed_midpoint" and
+            int(self.global_step.item()) >= self.max_optimization_updates // 2
+        )
+        if stage_used == 1 and switch:
+            self.routing_stage.fill_(2)
+            self.stage2_start_step.fill_(int(self.global_step.item()) + 1)
+        self._pending_diagnostics = None
         self._pending_h_cov = None
 
     def encode(self, return_views=False):
@@ -608,7 +642,7 @@ class MAGNET(GeneralRecommender):
                 layers.append(current)
             return torch.stack(layers, dim=1).mean(dim=1)
 
-        z_ui = propagate(self.norm_adj)
+        z_ui = propagate(self.aug_norm_adj if self.view_mode == "overlay" else self.norm_adj)
         z_uig = None
         z = z_ui
         if self.view_mode == "dv":
@@ -658,6 +692,7 @@ class MAGNET(GeneralRecommender):
                 image_nodes, [self.n_users, self.n_items], dim=0)
             h_s_u, h_s_i = torch.split(
                 text_nodes, [self.n_users, self.n_items], dim=0)
+        router_inputs = (z_u, z_i, h_a_u, h_a_i, h_s_u, h_s_i)
         if self.cue_normalization == "l2_all":
             calibrated = [z_u, z_i, h_a_u, h_a_i, h_s_u, h_s_i]
             calibrated = [_source_calibrate(value) for value in calibrated]
@@ -678,11 +713,20 @@ class MAGNET(GeneralRecommender):
                 self.cue_normalization))
         outputs = (z_u, z_i, h_a_u, h_a_i, h_s_u, h_s_i)
         if return_views:
-            return outputs, {"ui": z_ui, "uig": z_uig}
+            return outputs, {"ui": z_ui, "uig": z_uig, "router_inputs": router_inputs}
         return outputs
 
-    def _pair_scores(self, z_u, z_i, h_a_u, h_a_i, h_s_u, h_s_i, collect_stats=False):
-        pi, selected, selected_weight = self.router(z_u, z_i, h_a_u, h_a_i, h_s_u, h_s_i)
+    def _pair_scores(self, z_u, z_i, h_a_u, h_a_i, h_s_u, h_s_i, collect_stats=False,
+                     router_inputs=None):
+        query = router_inputs if router_inputs is not None else (z_u, z_i, h_a_u, h_a_i, h_s_u, h_s_i)
+        pi, selected, selected_weight = self.router(*query)
+        if collect_stats:
+            stage_index = int(self.routing_stage.item()) - 1
+            with torch.no_grad():
+                self.stage_positive_events[stage_index] += pi.shape[0]
+                self.stage_selection_counts[stage_index] += torch.bincount(
+                    selected.reshape(-1), minlength=self.num_experts)
+
         if self.expert_head == "soil_fusion_dot":
             fused_u = z_u + h_a_u + h_s_u
             fused_i = z_i + h_a_i + h_s_i
@@ -842,7 +886,11 @@ class MAGNET(GeneralRecommender):
         mi_norm = (h_norm - instance_h_norm).clamp_min(0.0)
         # Both terms are normalized to [0, 1].
         coverage_deficit = 1.0 - h_norm
-        if int(self.routing_stage.item()) == 1:
+        if self.routing_schedule == "single_stage":
+            loss = self.lambda_coverage * coverage_deficit + self.lambda_stage2_mi * instance_h_norm
+        elif self.routing_schedule == "instance_only":
+            loss = self.lambda_stage2_mi * instance_h_norm
+        elif int(self.routing_stage.item()) == 1:
             exploration_deficit = 1.0 - instance_h_norm
             current_step = int(self.global_step.item()) + 1
             exploration_active = current_step <= self.exploration_updates
@@ -850,7 +898,11 @@ class MAGNET(GeneralRecommender):
                     (self.lambda_exploration if exploration_active else 0.0) *
                     exploration_deficit)
         else:
-            if self.stage2_objective == "mi":
+            if self.stage2_objective == "population":
+                loss = self.lambda_stage2_mi * h_norm
+            elif self.stage2_objective == "instance":
+                loss = self.lambda_stage2_mi * instance_h_norm
+            elif self.stage2_objective == "mi":
                 # Minimize H(E|X)-H(E), with a population-coverage guard.
                 loss = (self.lambda_stage2_mi *
                         (instance_h_norm - h_norm) +
@@ -888,10 +940,14 @@ class MAGNET(GeneralRecommender):
         h_a_u = h_a_u_all[users]
         h_s_u = h_s_u_all[users]
 
+        raw = view_representations["router_inputs"]
+        def pair_query(items):
+            return tuple(value[users if index % 2 == 0 else items]
+                         for index, value in enumerate(raw))
         pos_score, pi_pos = self._pair_scores(
-            z_u, z_i_all[pos_items], h_a_u, h_a_i_all[pos_items], h_s_u, h_s_i_all[pos_items], True)
+            z_u, z_i_all[pos_items], h_a_u, h_a_i_all[pos_items], h_s_u, h_s_i_all[pos_items], True, router_inputs=pair_query(pos_items))
         neg_score, pi_neg = self._pair_scores(
-            z_u, z_i_all[neg_items], h_a_u, h_a_i_all[neg_items], h_s_u, h_s_i_all[neg_items], True)
+            z_u, z_i_all[neg_items], h_a_u, h_a_i_all[neg_items], h_s_u, h_s_i_all[neg_items], False, router_inputs=pair_query(neg_items))
         bpr = -F.logsigmoid(pos_score - neg_score).mean()
         # Routing regularization follows Algorithm 2 and is estimated on observed pairs.
         routing, h_norm, instance_h_norm, mi_norm = self._routing_loss(pi_pos)
@@ -941,9 +997,24 @@ class MAGNET(GeneralRecommender):
                 bpr.new_zeros(())))
             grad_ratio = self.lambda_anchor * anchor_norm / bpr_norm.clamp_min(1e-12)
 
-        total = bpr + routing + anchor_term + view_contrast_term + soil_cl_term
+        # The PDF specifies lambda * ||Theta||^2 over all trainable tensors.
+        # This also regularizes expert heads absent from this batch's Top-K path.
+        l2 = sum((parameter.square().sum() for parameter in self.parameters()
+                  if parameter.requires_grad), bpr.new_zeros(()))
+        total = bpr + routing + anchor_term + view_contrast_term + soil_cl_term + self.l2_coefficient * l2
         with torch.no_grad():
             self._pending_h_cov = float(h_norm.detach().item())
+            top_values = pi_pos.topk(min(3, self.num_experts), dim=-1).values
+            self._pending_diagnostics = {
+                "positive_events": int(pi_pos.shape[0]),
+                "H_cov": self._pending_h_cov,
+                "H_inst": float(instance_h_norm.item()),
+                "C_conc": float(((pi_pos.square().sum(-1).mean() - 1.0 / self.num_experts)
+                                  / (1.0 - 1.0 / self.num_experts)).item()),
+                "M3": float(top_values.sum(-1).mean().item()),
+                "Lmax": float(pi_pos.mean(0).max().item()),
+                "top1_top2_gap": float((top_values[:, 0] - top_values[:, 1]).mean().item()),
+            }
             stats = self._epoch_stats
             if float(self.initial_mi_norm.item()) < 0:
                 self.initial_h_norm.copy_(h_norm.detach())
@@ -966,7 +1037,8 @@ class MAGNET(GeneralRecommender):
     @torch.no_grad()
     def full_sort_predict(self, interaction):
         users = interaction[0]
-        z_u_all, z_i_all, h_a_u_all, h_a_i_all, h_s_u_all, h_s_i_all = self.encode()
+        encoded, views = self.encode(return_views=True)
+        z_u_all, z_i_all, h_a_u_all, h_a_i_all, h_s_u_all, h_s_i_all = encoded
         z_u = z_u_all[users]
         h_a_u = h_a_u_all[users]
         h_s_u = h_s_u_all[users]
@@ -982,9 +1054,24 @@ class MAGNET(GeneralRecommender):
             chunk_score, _ = self._pair_scores(
                 expand_user(z_u), expand_item(z_i_all[start:end]),
                 expand_user(h_a_u), expand_item(h_a_i_all[start:end]),
-                expand_user(h_s_u), expand_item(h_s_i_all[start:end]), False)
+                expand_user(h_s_u), expand_item(h_s_i_all[start:end]), False,
+                router_inputs=tuple(
+                    expand_user(value[users]) if index % 2 == 0 else expand_item(value[start:end])
+                    for index, value in enumerate(views["router_inputs"])))
             result[:, start:end] = chunk_score.view(batch_size, width)
         return result
+
+    def stage_diagnostics(self):
+        stages = []
+        for index in range(2):
+            events = int(self.stage_positive_events[index].item())
+            counts = self.stage_selection_counts[index].detach().cpu().tolist()
+            stages.append({"stage": index + 1, "positive_events": events,
+                           "selection_counts": counts,
+                           "slot_shares": [count / (self.top_k * events) for count in counts] if events else None})
+        return {"scope": "positive training events; repeated occurrences counted",
+                "normalization": "c_e / (K * N), separately within each run and stage",
+                "expert_order": TEMPLATE_NAMES, "K": self.top_k, "stages": stages}
 
     def epoch_diagnostics(self):
         stats = self._epoch_stats

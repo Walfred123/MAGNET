@@ -1,6 +1,15 @@
 # Release candidate checklist
 
-Status date: 2026-09-14
+Status date: 2026-11-13
+
+## Final-paper source alignment
+
+- [x] Align objective, schedule controls, positive-event diagnostics, optimizer/evaluator behavior and six-author citation with the final PDF.
+- [x] Run numerical behavior tests and a two-epoch CPU synthetic DV integration run.
+- [x] Preserve prior verification records below with their original commit identity.
+- [ ] Remeasure historical benchmark scores and RTX 4090 timing from the current release (not performed in this source-alignment pass).
+
+See [FINAL_PAPER_ALIGNMENT.md](FINAL_PAPER_ALIGNMENT.md). The following historical checklist describes earlier releases, not fresh verification of this commit.
 
 ## Final source and documentation review
 

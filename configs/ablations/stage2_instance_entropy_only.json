@@ -1,0 +1,4 @@
+{
+  "config_id": "stage2_instance_entropy_only",
+  "stage2_objective": "instance"
+}

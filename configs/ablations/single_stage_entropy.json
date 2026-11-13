@@ -1,0 +1,4 @@
+{
+  "config_id": "single_stage_entropy",
+  "routing_schedule": "single_stage"
+}

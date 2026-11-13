@@ -83,7 +83,7 @@ def early_stopping(value, best, cur_step, max_step, bigger=True):
             update_flag = True
         else:
             cur_step += 1
-            if cur_step > max_step:
+            if cur_step >= max_step:
                 stop_flag = True
     else:
         if value < best:
@@ -92,7 +92,7 @@ def early_stopping(value, best, cur_step, max_step, bigger=True):
             update_flag = True
         else:
             cur_step += 1
-            if cur_step > max_step:
+            if cur_step >= max_step:
                 stop_flag = True
     return best, cur_step, stop_flag, update_flag
 

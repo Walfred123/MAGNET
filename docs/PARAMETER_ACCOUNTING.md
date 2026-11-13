@@ -25,7 +25,7 @@ Metric residual MLPs are registered only by expert heads that use them.
 The behavior-only routing control keeps the same `6d -> E` gate and zero-masks
 the four A/S input slots, preserving the gate architecture and parameter count.
 
-## Reproduce Table 11 counts
+## Reproduce Table 12 counts
 
 Run the audit in the declared PyTorch/CUDA environment after preparing the
 released Baby and Electronics datasets and all required graph files:

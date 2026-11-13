@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Audit Table 11 trainable parameters from final instantiated models.
+"""Audit Table 12 trainable parameters from final instantiated models.
 
 The command loads the released dataset files and paper profiles, constructs the
 same model classes used by training, and counts only tensors with

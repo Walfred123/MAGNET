@@ -15,18 +15,24 @@ are not required by the implementation and are not included.
 
 ## Release status
 
+Version 1.0.0 aligns the executable paper profiles with the final TOIS manuscript.
+See [the final-paper alignment record](docs/FINAL_PAPER_ALIGNMENT.md) for checked definitions,
+control configurations, behavior changes, and the scope of numerical verification.
+
+
 - Core MAGNET model, SOIL baseline, trainer, fixed-split loader, full-sort evaluator: included.
 - Train-only MAGNET and SOIL graph builders: included.
 - Repeated-run launcher and checkpoint evaluator: included.
-- Paper-facing DV/SV configurations and five ablation overrides: included.
+- Paper-facing DV/SV configurations and expert, schedule, entropy and overlay control overrides: included.
 - Dataset adapters: Baby, Sports, Clothing, Electronics (`elec`), and MicroLens-100K
   (`microlens`).
 - Historical logs, run registries, raw datasets, and checkpoints: not redistributed.
 - MicroLens-100K normalization, statistics check, graph construction, and repeated-run commands:
   included.
-- Release checks and a two-epoch synthetic CUDA smoke run: passed, including dual-view training,
-  validation-selected checkpointing, and independent test evaluation. The real-Baby run in a
-  clean environment remains pending; see [`docs/RELEASE_CHECKLIST.md`](docs/RELEASE_CHECKLIST.md).
+- Current release: behavioral tests and a two-epoch synthetic CPU run passed, including dual-view
+  training, validation-selected checkpointing, and test evaluation. The earlier CUDA smoke tested
+  an older commit; current real-dataset accuracy and CUDA timings remain unverified. See
+  [`docs/RELEASE_CHECKLIST.md`](docs/RELEASE_CHECKLIST.md).
 
 ## Method at a glance
 
@@ -53,10 +59,12 @@ S_Dom  S_Bal  S_Com
 
 The router produces a dense distribution over all experts, selects Top-K experts per interaction,
 and directly aggregates their scalar scores in the paper-facing profile. Training combines BPR ranking with routing,
-optional forward-KL template anchoring, structural-view contrast, and retained SOIL-style
-contrastive terms. Routing
+optional forward-KL template anchoring, structural-view contrast, and an explicit all-parameter L2 term.
+SOIL-style contrastive terms are compatibility options disabled in the paper profiles. Routing
 diagnostics—including normalized coverage entropy, per-instance entropy, mutual-information
 proxy, expert usage, and routed mass—are exported after every epoch.
+
+Update-level and stage-level positive-event diagnostics are also written for the final-paper routing analyses.
 
 See [`docs/PAPER_CODE_MAP.md`](docs/PAPER_CODE_MAP.md) for the formula-to-code map and
 [`docs/CONFIGURATION.md`](docs/CONFIGURATION.md) for every public parameter.
@@ -65,11 +73,11 @@ See [`docs/PAPER_CODE_MAP.md`](docs/PAPER_CODE_MAP.md) for the formula-to-code m
 
 The paper profiles encode the complete primary setting: latent dimension 64, two propagation
 layers, nine experts with Top-4 routing, graph parameters `k=20` and `r=200`, dropout 0.2,
-Adam with learning rate `1e-3` and weight decay `2e-5`, batch size 1024, uniform 1:1 negative
+Adam with learning rate `1e-3` and explicit L2 coefficient `2e-5`, batch size 1024, uniform 1:1 negative
 sampling, at most 200 epochs, and validation-NDCG@20 early stopping with patience 5. Evaluation
 is full-sort Recall/NDCG at 10 and 20.
 
-The canonical expert bank uses `alpha=0.6`, `beta=0.2`, `delta=0.5`, and `epsilon=0.1`.
+The canonical expert bank uses `alpha=0.6`, `beta=0.2`, `delta=0.5`, and `xi=0.1` (named `epsilon` in the legacy template-bank filename).
 The routing schedule evaluates normalized coverage at every optimization step and switches after
 four consecutive qualifying Stage-1 steps; the fourth step remains in Stage 1 and Stage 2 begins
 on the next step. The transient exploration window is
@@ -102,7 +110,7 @@ MAGNET-release/
 │   ├── run_repeated.py             # dataset × seed launcher
 │   ├── aggregate_results.py        # mean/std aggregation for new public runs
 │   ├── export_table.py             # Markdown/LaTeX table generation
-│   ├── audit_parameters.py         # instantiated Table 11 parameter audit
+│   ├── audit_parameters.py         # instantiated efficiency-table parameter audit
 │   ├── prepare_microlens.py        # public MicroLens format/statistics check
 │   └── inspect_dataset.py          # read-only data contract check
 ├── tools/evaluate_best_once.py     # one-time checkpoint evaluation
@@ -330,7 +338,7 @@ overwritten.
 - `configs/ablations/uniform_templates.json`: uniform source mixtures.
 
 The embedded `default` template bank and the paper template JSON encode the same canonical
-`alpha=0.6`, `beta=0.2`, `delta=0.5`, `epsilon=0.1` bank.
+`alpha=0.6`, `beta=0.2`, `delta=0.5`, `xi=0.1` (named `epsilon` in the legacy template-bank filename) bank.
 
 ## Audit trainable parameters
 

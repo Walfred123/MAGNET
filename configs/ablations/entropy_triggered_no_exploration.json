@@ -1,0 +1,4 @@
+{
+  "config_id": "entropy_triggered_no_exploration",
+  "lambda_exploration": 0
+}

@@ -17,7 +17,7 @@ Two configuration families are deliberately separate:
 |---|---|---:|---|
 | `embedding_size` | int | 64 | shared latent dimension |
 | `n_ui_layers` | int | 2 | LightGCN-style propagation depth |
-| `view_mode` | `sv`/`dv` | `dv` | observed-only or observed+augmented behavior view |
+| `view_mode` | `sv`/`dv`/`overlay` | `dv` | observed-only or observed+augmented behavior view |
 | `aug_graph_source` | `magnet`/`soil` | `magnet` | augmented graph construction family |
 | `aug_view_weight` | float [0,1] | 0.5 | augmented-view coefficient; observed uses `1-w` |
 | `magnet_graph_k` | int | 20 | content neighbors per interacted item |
@@ -94,7 +94,7 @@ exploration term.
 
 | Key | Default | Term |
 |---|---:|---|
-| `lambda_routing` | 0.30 | fallback shared routing strength |
+| `lambda_routing` | 0.30 | shared routing strength; null component coefficients derive from ratio 1:6:6:2 |
 | `lambda_coverage` | 1.80 | stage-1 population coverage |
 | `lambda_confidence` | null | legacy stage-2 confidence; null uses `lambda_routing` |
 | `lambda_exploration` | 0.30 | early per-instance exploration |
@@ -115,7 +115,7 @@ The paper profile encodes `lambda_r=0.30` and the stated ratio
 | Key | Default | Meaning |
 |---|---:|---|
 | `learning_rate` | 0.001 | Adam learning rate |
-| `weight_decay` | 2e-5 | optimizer L2 penalty |
+| `weight_decay` | 2e-5 | MAGNET explicit lambda * squared parameter norm; no additional optimizer decay |
 | `train_batch_size` | 1024 | pairwise training batch size |
 | `training_neg_sample_num` | 1 | negatives sampled per positive |
 | `epochs` | 200 | maximum epochs |
@@ -141,3 +141,21 @@ The paper profile encodes `lambda_r=0.30` and the stated ratio
 
 Public configurations should use relative paths or CLI overrides. Absolute internal paths are
 forbidden by the release validator.
+
+## Final-paper controls and diagnostics
+
+`routing_schedule` defaults to `entropy`; alternatives are `fixed_midpoint`,
+`coverage_only`, `instance_only`, and `single_stage`. `stage2_objective` also
+accepts `population` and `instance` for the Table 11 controls.
+
+The four component routing coefficients default to null in YAML and resolve
+inside the model to 1, 6, 6, and 2 times `lambda_routing`, respectively. Explicit
+component overrides, including zero, take precedence. Paper profiles leave these
+components unset so a strength sweep actually changes the full objective.
+
+`train_drop_last=true` keeps full-size training updates.
+`negative_sampling_catalog=all` samples uniformly outside each user's training
+history over the full catalog. `profile_warmup_epochs=1` excludes the first epoch
+from reported mean training time; an empty post-warm-up window is reported as null.
+`graph_filtering=unfiltered` requires a graph built with `--unfiltered`; otherwise
+the default is `top_r`. See [the alignment record](FINAL_PAPER_ALIGNMENT.md).

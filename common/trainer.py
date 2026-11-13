@@ -78,6 +78,9 @@ class Trainer(AbstractTrainer):
             wd = config['weight_decay']
             self.weight_decay = eval(wd) if isinstance(wd, str) else wd
 
+        if getattr(model, 'explicit_l2_regularization', False):
+            # MAGNET includes lambda * ||Theta||^2 in calculate_loss.
+            self.weight_decay = 0.0
         self.req_training = config['req_training']
 
         self.start_epoch = 0
@@ -343,6 +346,10 @@ class MagnetTrainer(Trainer):
         self.latest_path = os.path.join(self.run_dir, 'latest.pt')
         self.history = []
         self.epoch_trace = []
+        self.profile_warmup_epochs = int(config['profile_warmup_epochs'] or 0)
+        self.routing_trace_path = os.path.join(self.run_dir, 'routing_updates.jsonl')
+        with open(self.routing_trace_path, 'w'):
+            pass
         self.timing = {
             'train_seconds': 0.0, 'validation_seconds': 0.0,
             'test_seconds': 0.0, 'checkpoint_seconds': 0.0,
@@ -377,17 +384,23 @@ class MagnetTrainer(Trainer):
 
     def fit(self, train_data, valid_data=None, test_data=None, saved=True, verbose=True):
         wall_start = time()
-        if torch.cuda.is_available():
-            torch.cuda.reset_peak_memory_stats(self.device)
+        cuda_training = self.device.type == 'cuda'
+        peak_training_bytes = 0
         best_epoch = -1
 
         for epoch_idx in range(self.start_epoch, self.epochs):
+            if cuda_training:
+                torch.cuda.synchronize(self.device)
+                torch.cuda.reset_peak_memory_stats(self.device)
             train_start = time()
             self.model.pre_epoch_processing()
             train_loss, _ = self._train_epoch(train_data, epoch_idx)
             if torch.is_tensor(train_loss):
                 raise RuntimeError('NaN training loss at epoch {}'.format(epoch_idx))
             self.lr_scheduler.step()
+            if cuda_training:
+                torch.cuda.synchronize(self.device)
+                peak_training_bytes = max(peak_training_bytes, int(torch.cuda.max_memory_allocated(self.device)))
             train_seconds = time() - train_start
             self.timing['train_seconds'] += train_seconds
             self.timing['epoch_train_seconds'].append(train_seconds)
@@ -410,6 +423,9 @@ class MagnetTrainer(Trainer):
                     lr_before,
                     self.optimizer.param_groups[0]['lr'])
             epoch_diag = self.model.epoch_diagnostics()
+            with open(self.routing_trace_path, 'a') as trace:
+                for row in self.model._update_trace:
+                    trace.write(json.dumps(row, sort_keys=True) + '\n')
             self.epoch_trace.append({
                 'epoch': epoch_idx,
                 'train_loss': train_loss,
@@ -459,6 +475,10 @@ class MagnetTrainer(Trainer):
 
         if best_epoch < 0 or not os.path.exists(self.best_path):
             raise RuntimeError('training ended without a valid checkpoint')
+        final_epoch_diagnostics = self.model.epoch_diagnostics()
+        self._json_dump(os.path.join(self.run_dir, 'routing_stages.json'), self.model.stage_diagnostics())
+        from scripts.summarize_routing import summarize_updates
+        self._json_dump(os.path.join(self.run_dir, 'routing_summary.json'), summarize_updates(self.routing_trace_path))
         checkpoint = torch.load(self.best_path, map_location=self.device, weights_only=False)
         self.model.load_state_dict(checkpoint['model'])
         if self.evaluate_test_once:
@@ -473,9 +493,15 @@ class MagnetTrainer(Trainer):
         self.timing['best_epoch'] = best_epoch
         self.timing['epochs_completed'] = len(self.timing['epoch_train_seconds'])
         self.timing['peak_gpu_memory_bytes'] = (
-            int(torch.cuda.max_memory_allocated(self.device)) if torch.cuda.is_available() else 0)
-        self.timing['mean_epoch_train_seconds'] = (
+            peak_training_bytes)
+        self.timing['mean_epoch_train_seconds_all'] = (
             self.timing['train_seconds'] / max(self.timing['epochs_completed'], 1))
+        steady = self.timing['epoch_train_seconds'][self.profile_warmup_epochs:]
+        self.timing['profile_warmup_epochs'] = self.profile_warmup_epochs
+        self.timing['profiled_epochs'] = len(steady)
+        self.timing['mean_epoch_train_seconds'] = sum(steady) / len(steady) if steady else None
+        self.timing['memory_scope'] = 'training only; excludes validation and test'
+
         self.timing['mean_validation_seconds'] = (
             self.timing['validation_seconds'] / max(len(self.timing['validation_events']), 1))
         self._json_dump(os.path.join(self.run_dir, 'timing.json'), self.timing)
@@ -484,7 +510,10 @@ class MagnetTrainer(Trainer):
             'config_id': self.config['config_id'], 'best_epoch': best_epoch,
             'best_valid': self.best_valid_result, 'test': test_result,
             'timing': self.timing,
-            'final_epoch_diagnostics': self.model.epoch_diagnostics(),
+            'final_epoch_diagnostics': final_epoch_diagnostics,
+            'selected_checkpoint_update': int(self.model.global_step.item()),
+            'selected_checkpoint_stage': (2 if 0 < int(self.model.stage2_start_step.item()) <= int(self.model.global_step.item()) else 1),
+            'selected_checkpoint_next_update_stage': int(self.model.routing_stage.item()),
         })
         if verbose and self.evaluate_test_once:
             self.logger.info('best checkpoint test result: \n' + dict2str(test_result))

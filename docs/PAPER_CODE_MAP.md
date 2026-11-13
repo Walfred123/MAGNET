@@ -23,7 +23,7 @@ used because they drift; symbols are mapped to stable classes and methods.
 | Structural-view contrast | `MAGNET._symmetric_info_nce` | `lambda_view_contrast`, `view_contrast_temperature` |
 | Validation-selected checkpoint | `MagnetTrainer.fit` | `valid_metric`, `stopping_step` |
 | Test-once evaluation | `tools/evaluate_best_once.py` | `test_once.json` |
-| Routing interpretability | `MAGNET.epoch_diagnostics` | `epoch_trace.json`, `summary.json` |
+| Routing interpretability | `MAGNET.epoch_diagnostics` | `epoch_trace.json`, `routing_updates.jsonl`, `routing_stages.json`, `routing_summary.json` |
 | Template interpretability | `MAGNET.template_diagnostics` | `learned_templates.json` |
 | Repeated runs | `scripts/run_repeated.py` | dataset × seed `run_plan.json` |
 | Mean/std table inputs | `scripts/aggregate_results.py` | aggregate JSON/CSV |
@@ -35,3 +35,5 @@ used because they drift; symbols are mapped to stable classes and methods.
 - `configs/model/MAGNET.yaml` is the public executable default.
 - New runs write their complete resolved configuration and metrics under the user-selected
   `run_dir`; historical internal run registries are not distributed.
+
+Final-paper source/verification scope is recorded in [FINAL_PAPER_ALIGNMENT.md](FINAL_PAPER_ALIGNMENT.md).

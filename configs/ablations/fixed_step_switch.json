@@ -1,0 +1,4 @@
+{
+  "config_id": "fixed_step_switch",
+  "routing_schedule": "fixed_midpoint"
+}

@@ -146,7 +146,7 @@ class ReleaseContractTest(unittest.TestCase):
 
     def test_view_contrast_and_calibration_contract(self):
         source = (ROOT / "models/magnet.py").read_text(encoding="utf-8")
-        self.assertIn('return outputs, {"ui": z_ui, "uig": z_uig}', source)
+        self.assertIn('return outputs, {"ui": z_ui, "uig": z_uig, "router_inputs": router_inputs}', source)
         self.assertIn('view_representations["ui"]', source)
         self.assertIn('view_representations["uig"]', source)
         module = ast.parse(source)

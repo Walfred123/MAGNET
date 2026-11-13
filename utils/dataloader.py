@@ -112,7 +112,12 @@ class TrainDataLoader(AbstractDataLoader):
         # special for training dataloader
         self.history_items_per_u = dict()
         # full items in training.
-        self.all_items = self.dataset.df[self.dataset.iid_field].unique().tolist()
+        self.all_items = (list(range(self.dataset.item_num))
+                          if config['negative_sampling_catalog'] == 'all'
+                          else self.dataset.df[self.dataset.iid_field].unique().tolist())
+        self.drop_last = bool(config['train_drop_last'])
+        if self.drop_last and len(dataset) < batch_size:
+            raise ValueError('train_drop_last requires at least one full training batch')
         self.all_uids = self.dataset.df[self.dataset.uid_field].unique()
         self.all_items_set = set(self.all_items)
         self.all_users_set = set(self.all_uids)
@@ -212,7 +217,8 @@ class TrainDataLoader(AbstractDataLoader):
     def pr_end(self):
         if self.use_full_sampling:
             return len(self.all_uids)
-        return len(self.dataset)
+        return (len(self.dataset) // self.step * self.step
+                if self.drop_last else len(self.dataset))
 
     def _shuffle(self):
         self.dataset.shuffle()
@@ -231,7 +237,7 @@ class TrainDataLoader(AbstractDataLoader):
         batch_tensor = torch.cat((torch.unsqueeze(user_tensor, 0),
                                   torch.unsqueeze(item_tensor, 0)))
         u_ids = cur_data[self.config['USER_ID_FIELD']]
-        # sampling negative items only in the dataset (train)
+        # Uniform rejection sampling excludes this user's training history.
         neg_ids = self._sample_neg_ids(u_ids).to(self.device)
         # for neighborhood loss
         if self.neighborhood_loss_required:

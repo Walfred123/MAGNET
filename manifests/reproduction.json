@@ -1,21 +1,45 @@
 {
   "schema_version": 1,
-  "release_status": "release-candidate",
-  "release_version": "0.1.0-rc3",
+  "release_status": "paper-aligned-source",
+  "release_version": "1.0.0",
   "paper_profiles": {
     "MAGNET-DV": {
       "config": "configs/paper/magnet_dv.json",
       "template_bank": "configs/paper/templates_alpha0.6_beta0.2_delta0.5_epsilon0.1.json",
-      "datasets": ["baby", "sports", "clothing", "elec", "microlens"],
-      "seeds": [9, 672, 5368, 12784, 2025],
+      "datasets": [
+        "baby",
+        "sports",
+        "clothing",
+        "elec",
+        "microlens"
+      ],
+      "seeds": [
+        9,
+        672,
+        5368,
+        12784,
+        2025
+      ],
       "graph_command": "python scripts/build_magnet_aug_graph.py --data-dir data/<dataset> --inter-file <dataset>.inter --k 20 --r 200 --output data/<dataset>/magnet_aug_k20_r200.pt",
       "plan_command": "python scripts/run_repeated.py --config configs/paper/magnet_dv.json --datasets baby sports clothing elec microlens --seeds 9,672,5368,12784,2025 --gpu-ids 0 --run-root runs/paper/magnet_dv",
       "aggregate_command": "python scripts/aggregate_results.py --run-root runs/paper/magnet_dv --output runs/paper/magnet_dv/aggregate.json"
     },
     "MAGNET-SV": {
       "config": "configs/paper/magnet_sv.json",
-      "datasets": ["baby", "sports", "clothing", "elec", "microlens"],
-      "seeds": [9, 672, 5368, 12784, 2025],
+      "datasets": [
+        "baby",
+        "sports",
+        "clothing",
+        "elec",
+        "microlens"
+      ],
+      "seeds": [
+        9,
+        672,
+        5368,
+        12784,
+        2025
+      ],
       "plan_command": "python scripts/run_repeated.py --config configs/paper/magnet_sv.json --datasets baby sports clothing elec microlens --seeds 9,672,5368,12784,2025 --gpu-ids 0 --run-root runs/paper/magnet_sv"
     }
   },
@@ -30,5 +54,11 @@
       "items": 19738,
       "interactions": 719405
     }
+  },
+  "manuscript_reference": {
+    "overleaf_commit": "3bb8fd760209d84db446b9d93c8f55c8cbb313f2",
+    "pdf_sha256": "94d5555179a47969fb324e934e64ba2bae1f9522e8446330f0d6f1e8318768a9",
+    "date": "2026-11-13",
+    "verification_scope": "source and synthetic behavior tests; historical table metrics not remeasured"
   }
 }
